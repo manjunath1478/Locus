@@ -97,7 +97,7 @@ const DEFAULT_PREFS: PersistedThemePrefs = {
   secondaryHex: '#64D2FF',
   ritualCopyOn: true,
   sfxOn: false,
-  use3dIcons: false,
+  use3dIcons: true,
   dailyGoalMins: 90,
   motionMode: 'subtle',
   wallpaperUrl: null,
