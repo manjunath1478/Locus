@@ -385,7 +385,7 @@ export function listen(
   try {
     rec.start();
     if (durationMs) timer = window.setTimeout(() => rec.stop(), durationMs);
-    navigator.mediaDevices
+    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) navigator.mediaDevices
       ?.getUserMedia({ audio: true })
       .then((s) => {
         if (stopped) {

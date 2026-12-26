@@ -41,6 +41,15 @@ export function LumiVoiceCallView(props: {
       source: MediaStream | undefined,
       ctx: AudioContext | undefined;
     async function open() {
+      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        function mobileTick(now: number) {
+          if (disposed) return;
+          meter(latest.current.state === 'listening' ? 0.25 + 0.22 * Math.abs(Math.sin(now / 220)) : 0);
+          frame = requestAnimationFrame(mobileTick);
+        }
+        frame = requestAnimationFrame(mobileTick);
+        return;
+      }
       source = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
