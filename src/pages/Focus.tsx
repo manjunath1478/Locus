@@ -1,0 +1,972 @@
+import {AmbientPill} from '@/components/power/PowerLayer'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import {
+  Check,
+  CheckCircle2,
+  Film,
+  Flame,
+  Pause,
+  Play,
+  RotateCcw,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  VideoOff,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  FOCUS_ARTIFACTS,
+  FocusLivingArtifactVisual,
+  FocusReceiptCard,
+  type FocusArtifactId,
+  type FocusReceiptData,
+} from '@/components/focus/FocusLivingArtifacts';
+import { useLumiPresenceStore } from '@/stores/useLumiPresenceStore';
+import { WhisperQuote } from '@/components/quotes/WhisperQuote';
+import { AppleDropdown, AppleSegmentedControl } from '@/components/ui/apple';
+import { AnimatePresence, motion } from 'motion/react';
+import { computeGlobalStreak, filterTasks, PRIORITY_META } from '@/lib/commandUtils';
+import { formatSmartDuration } from '@/lib/durationFormat';
+import {
+  AMBIENT_CHANNELS,
+  AMBIENT_PRESETS,
+  clampCustomTimerMins,
+  countActiveAmbientChannels,
+  formatClockTime,
+  getEffectiveModeMeta,
+  MAX_CUSTOM_TIMER_MINS,
+  MIN_CUSTOM_TIMER_MINS,
+  POMODORO_MODES,
+  type PomodoroModeId,
+} from '@/lib/musicUtils';
+import { cn } from '@/lib/utils';
+import { subscribeLumiBridge } from '@/lib/lumi/lumiDomBridge';
+import { useCommandStore } from '@/stores/useCommandStore';
+import { useMusicStore } from '@/stores/useMusicStore';
+import { usePomodoroStore } from '@/stores/usePomodoroStore';
+import { useThemeStore } from '@/stores/useThemeStore';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { FlowButton } from '@/components/ui/FlowButton';
+import { getRitualCopy } from '@/theme/ritualCopy';
+import { playThemeSfx } from '@/theme/sfx';
+
+const PRESS_SPRING = { type: 'spring' as const, stiffness: 500, damping: 24, mass: 0.6 };
+
+/**
+ * Atomic leaf timer bound strictly to timeLeftSec + mode + isRunning
+ * so 1-second ticks never re-render the sound tray or task selector.
+ */
+function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
+  const mode = usePomodoroStore((s) => s.mode);
+  const customDurationMins = usePomodoroStore((s) => s.customDurationMins);
+  const timeLeftSec = usePomodoroStore((s) => s.timeLeftSec);
+  const isRunning = usePomodoroStore((s) => s.isRunning);
+
+  const meta = getEffectiveModeMeta(mode, customDurationMins);
+  const isStopwatch = Boolean(meta.isStopwatch);
+  const progress = isStopwatch
+    ? Math.min(1, (timeLeftSec % 3600) / 3600)
+    : Math.max(0, Math.min(1, 1 - timeLeftSec / Math.max(1, meta.durationSec)));
+  const elapsedMinutes = isStopwatch
+    ? Math.floor(timeLeftSec / 60)
+    : Math.max(0, Math.floor((meta.durationSec - timeLeftSec) / 60));
+  const radius = 132;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - progress);
+
+  return (
+    <div className="focus-clock relative mx-auto flex flex-col items-center justify-center p-2">
+      <svg
+        viewBox="-14 -14 308 308"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full -rotate-90 overflow-visible"
+      >
+        <circle
+          cx="140"
+          cy="140"
+          r={radius}
+          fill="none"
+          stroke="var(--border-subtle)"
+          strokeWidth="3.5"
+        />
+        <circle
+          cx="140"
+          cy="140"
+          r={radius}
+          fill="none"
+          stroke="var(--accent-primary)"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          className={cn(
+            'transition-[stroke-dashoffset] duration-500 ease-out',
+            isRunning &&
+              'drop-shadow-[0_0_14px_color-mix(in_srgb,var(--accent-primary)_55%,transparent)]',
+          )}
+        />
+      </svg>
+
+      <div className="relative z-10 flex flex-col items-center text-center">
+        <div className="mb-1 flex items-center justify-center">
+          <FocusLivingArtifactVisual
+            artifact={artifact}
+            progress={progress}
+            elapsedMinutes={elapsedMinutes}
+            isRunning={isRunning}
+          />
+        </div>
+        <div className="text-[11px] font-medium text-[var(--text-muted)]">
+          {meta.label} · {isStopwatch ? 'Flowtime (Count Up)' : formatSmartDuration(meta.durationMins)}
+        </div>
+        <div
+          data-testid="focus-chronometer-display"
+          className={cn(
+            'font-mono mt-0.5 font-medium tracking-tight tabular-nums text-[var(--text-primary)]',
+            timeLeftSec >= 3600 ? 'text-3xl sm:text-4xl' : 'text-4xl sm:text-5xl',
+          )}
+        >
+          <motion.span
+            animate={isRunning ? { scale: [1, 1.015, 1] } : { scale: 1 }}
+            transition={
+              isRunning
+                ? { repeat: Infinity, duration: 3, ease: 'easeInOut' }
+                : {}
+            }
+            className="inline-block"
+          >
+            {formatClockTime(timeLeftSec)}
+          </motion.span>
+        </div>
+        <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+          {isRunning ? 'In session' : 'Ready'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function FocusPage() {
+  const navigate = useNavigate();
+  const mode = usePomodoroStore((s) => s.mode);
+  const customDurationMins = usePomodoroStore((s) => s.customDurationMins);
+  const isRunning = usePomodoroStore((s) => s.isRunning);
+  const autoPauseVideo = usePomodoroStore((s) => s.autoPauseVideo);
+  const completedSessions = usePomodoroStore((s) => s.completedSessions);
+  const setMode = usePomodoroStore((s) => s.setMode);
+  const setCustomTimer = usePomodoroStore((s) => s.setCustomTimer);
+  const toggleRun = usePomodoroStore((s) => s.toggleRun);
+  const reset = usePomodoroStore((s) => s.reset);
+  const toggleAutoPauseVideo = usePomodoroStore((s) => s.toggleAutoPauseVideo);
+  const completeCurrentSession = usePomodoroStore(
+    (s) => s.completeCurrentSession,
+  );
+
+  const ambientVolumes = useMusicStore((s) => s.ambientVolumes);
+  const isAmbientPaused = useMusicStore((s) => s.isAmbientPaused);
+  const setAmbientChannel = useMusicStore((s) => s.setAmbientChannel);
+  const applyAmbientPreset = useMusicStore((s) => s.applyAmbientPreset);
+  const toggleAmbientPause = useMusicStore((s) => s.toggleAmbientPause);
+  const silenceAmbient = useMusicStore((s) => s.silenceAmbient);
+
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+
+  const tasksById = useCommandStore((s) => s.tasksById);
+  const taskOrder = useCommandStore((s) => s.taskOrder);
+  const focusSessions = useCommandStore((s) => s.focusSessions);
+  const toggleTaskDone = useCommandStore((s) => s.toggleTaskDone);
+
+  const effectiveTheme = useThemeStore((s) => s.themeOverride ?? s.themeId);
+  const ritualCopyOn = useThemeStore((s) => s.ritualCopyOn);
+  const sfxOn = useThemeStore((s) => s.sfxOn);
+  const copy = getRitualCopy(effectiveTheme, ritualCopyOn);
+
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [ambientOpen, setAmbientOpen] = useState(false);
+  const [zenRevealed, setZenRevealed] = useState(false);
+  const [momentumVisible, setMomentumVisible] = useState(false);
+  const [artifact, setArtifact] = useState<FocusArtifactId>('crystalline-bonsai');
+  const [deepLockOn, setDeepLockOn] = useState(false);
+  const [shieldBanner, setShieldBanner] = useState<string | null>(null);
+  const [flowBreaksCount, setFlowBreaksCount] = useState(0);
+  const [receipt, setReceipt] = useState<FocusReceiptData | null>(null);
+  const [plannedSubject, setPlannedSubject] = useState<string | null>(null);
+  const [ignitionActive, setIgnitionActive] = useState(false);
+  const leftTabAtRef = useRef<number | null>(null);
+  const [customDraft, setCustomDraft] = useState<string>(
+    String(customDurationMins),
+  );
+
+  // Sync optional Planner launch query params (?title=...&subject=...&mins=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const minsParam = Number(sp.get('mins'));
+    const titleParam = sp.get('title');
+    const subjectParam = sp.get('subject');
+    if (Number.isFinite(minsParam) && minsParam >= 1 && minsParam <= 240) {
+      setCustomTimer(clampCustomTimerMins(minsParam));
+    }
+    if (titleParam) {
+      usePomodoroStore.setState({ focusLabel: titleParam });
+    }
+    if (subjectParam) {
+      setPlannedSubject(subjectParam);
+    }
+  }, [setCustomTimer]);
+
+  // Sync Lumi focus state with Focus Sanctuary session status
+  useEffect(() => {
+    const meta = getEffectiveModeMeta(mode, customDurationMins);
+    useLumiPresenceStore
+      .getState()
+      .setFocusState(isRunning ? (meta.isBreak ? 'focus_break' : 'deep_focus') : null);
+    return () => {
+      useLumiPresenceStore.getState().setFocusState(null);
+    };
+  }, [isRunning, mode, customDurationMins]);
+
+  // Regain-style Deep Lock Shield via document visibilitychange
+  useEffect(() => {
+    if (!deepLockOn || !isRunning || typeof document === 'undefined') return;
+    const onVis = () => {
+      if (document.hidden) {
+        leftTabAtRef.current = Date.now();
+      } else if (leftTabAtRef.current !== null) {
+        const awaySec = Math.max(1, Math.round((Date.now() - leftTabAtRef.current) / 1000));
+        leftTabAtRef.current = null;
+        useLumiPresenceStore.getState().emitLumiEvent('tab_nudge', 1800);
+        if (awaySec <= 15) {
+          setShieldBanner(`Flow Shield held! You were away ${awaySec}s — stay locked in.`);
+        } else {
+          setFlowBreaksCount((c) => c + 1);
+          setShieldBanner(
+            `Flow Shield cracked after ${awaySec}s away — regain focus to rebuild.`,
+          );
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [deepLockOn, isRunning]);
+
+  const handleLaunchIgnition = () => {
+    setIgnitionActive(true);
+    setShieldBanner(null);
+    setCustomTimer(5);
+    if (!usePomodoroStore.getState().isRunning) {
+      usePomodoroStore.getState().start();
+    }
+    useLumiPresenceStore.getState().emitLumiEvent('ignition_launch', 1400);
+  };
+
+  useEffect(() => {
+    setCustomDraft(String(customDurationMins));
+  }, [customDurationMins]);
+
+  const openWorkspaceTasks = useMemo(() => {
+    const all = taskOrder
+      .map((id) => tasksById[id])
+      .filter((t): t is NonNullable<typeof t> => Boolean(t));
+    return filterTasks(all, {
+      activeWorkspaceId,
+      filter: 'all',
+    }).filter((t) => !t.is_done);
+  }, [taskOrder, tasksById, activeWorkspaceId]);
+
+  const spotlightTask =
+    (selectedTaskId &&
+      openWorkspaceTasks.find((t) => t.id === selectedTaskId)) ||
+    openWorkspaceTasks[0] ||
+    null;
+
+  const streak = useMemo(
+    () => computeGlobalStreak(focusSessions),
+    [focusSessions],
+  );
+
+  const activeAmbientCount = countActiveAmbientChannels(ambientVolumes);
+  const workspaceName =
+    activeWorkspaceId === 'all'
+      ? 'All Workspaces'
+      : workspaces[activeWorkspaceId]?.name ?? 'Workspace';
+
+  const fadeClass = cn(
+    'transition-opacity duration-500',
+    isRunning && !zenRevealed
+      ? 'opacity-15 hover:opacity-100 focus-within:opacity-100'
+      : 'opacity-100',
+  );
+
+  const handleModeSwitch = (nextMode: PomodoroModeId) => {
+    setMode(nextMode);
+    playThemeSfx(effectiveTheme, 'tap', sfxOn);
+  };
+
+  const handleApplyCustomTimer = (e: FormEvent) => {
+    e.preventDefault();
+    const clamped = clampCustomTimerMins(Number(customDraft));
+    setCustomTimer(clamped);
+    setCustomDraft(String(clamped));
+    playThemeSfx(effectiveTheme, 'tap', sfxOn);
+  };
+
+  const handleCompleteTargetTask = async (taskId: string) => {
+    const done = await toggleTaskDone(taskId);
+    if (done) {
+      playThemeSfx(effectiveTheme, 'complete', sfxOn);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (target?.isContentEditable || target?.closest(
+        'input, textarea, select, button, a[href], summary, [role="button"], [role="dialog"], [role="alertdialog"]',
+      )) return;
+      if (event.key === ' ') {
+        event.preventDefault();
+        toggleRun();
+        setZenRevealed(false);
+        playThemeSfx(effectiveTheme, 'tap', sfxOn);
+      } else if (event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        reset();
+        playThemeSfx(effectiveTheme, 'tap', sfxOn);
+      } else if (event.key.toLowerCase() === 'm') {
+        event.preventDefault();
+        toggleAmbientPause();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const unsubZen = subscribeLumiBridge('focus:toggleZen', ({ zen }) => {
+      setZenRevealed((prev) => (typeof zen === 'boolean' ? !zen : !prev));
+      return true;
+    });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unsubZen();
+    };
+  }, [toggleRun, reset, toggleAmbientPause, effectiveTheme, sfxOn]);
+
+  return (
+    <div
+      onClick={() => {
+        if (isRunning) setZenRevealed((prev) => !prev);
+      }}
+      className="workspace-page focus-workspace"
+    >
+      {/* Minimal 1-Line Header (fades gently while timer is running) */}
+      <header
+        onClick={(e) => e.stopPropagation()}
+        className={cn('flex flex-wrap items-center justify-between gap-4', fadeClass)}
+      >
+        <div className="flex items-baseline gap-3">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+            Focus
+          </h1>
+          <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+            {formatSmartDuration(streak.todayMinutes)} today · {streak.currentStreakDays}d streak
+          </span>
+        </div>
+
+        <AmbientPill/>{/* Immersive mode — FlowButton with spring press */}
+        <FlowButton
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            playThemeSfx(effectiveTheme, 'tap', sfxOn);
+            navigate({ to: '/study' });
+          }}
+          className="min-h-[38px] min-w-auto px-3.5 py-1.5"
+        >
+          <Film className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Immersive mode</span>
+        </FlowButton>
+      </header>
+
+      {/* Pure Zen Stage */}
+      <section
+        aria-label="Focus timer"
+        className="mt-3 flex flex-col items-center py-2 sm:py-3"
+      >
+        {/* Artifact Switcher + 4 Friction-Busting Mode Quick Actions */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={cn('mb-2.5 flex flex-wrap items-center justify-center gap-2', fadeClass)}
+        >
+          <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-glass)] p-0.5">
+            {FOCUS_ARTIFACTS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`focus-artifact-${item.id}`}
+                onClick={() => setArtifact(item.id)}
+                className={cn(
+                  'rounded-full px-2.5 py-1 text-[11px] font-medium transition',
+                  artifact === item.id
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            data-testid="focus-ignition-5m-btn"
+            onClick={handleLaunchIgnition}
+            className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-3 py-1 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-500/20 [[data-mode=extra-dark]_&]:text-amber-300"
+          >
+            <Flame className="h-3 w-3" aria-hidden="true" />
+            <span>5-Min Ignition</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="focus-mode-flowtime-btn"
+            onClick={() => {
+              setIgnitionActive(false);
+              handleModeSwitch('stopwatch');
+            }}
+            className={cn(
+              'rounded-full border px-3 py-1 text-[11px] font-medium transition',
+              mode === 'stopwatch'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-glass)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+            )}
+          >
+            Flowtime
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={deepLockOn}
+            data-testid="focus-deep-lock-toggle"
+            onClick={() => {
+              setDeepLockOn((v) => !v);
+              setShieldBanner(null);
+            }}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium transition',
+              deepLockOn
+                ? 'border-sky-500/40 bg-sky-500/12 text-sky-700 [[data-mode=extra-dark]_&]:text-sky-300'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-glass)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+            )}
+          >
+            <Shield className="h-3 w-3" aria-hidden="true" />
+            <span>Deep Lock {deepLockOn ? 'On' : 'Off'}</span>
+          </button>
+        </div>
+
+        {/* Soft Regain Recovery Banner (non-blocking) */}
+        {shieldBanner ? (
+          <div
+            role="status"
+            data-testid="focus-shield-banner"
+            onClick={(e) => e.stopPropagation()}
+            className="mb-2 flex items-center gap-2 rounded-full border border-sky-500/35 bg-sky-500/10 px-3.5 py-1.5 text-xs text-[var(--text-primary)]"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-500" aria-hidden="true" />
+            <span>{shieldBanner}</span>
+            <button
+              type="button"
+              onClick={() => setShieldBanner(null)}
+              className="ml-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        {/* Mode Switcher (fades while running; wraps cleanly on narrow mobile) */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={cn('flex max-w-full justify-center', fadeClass)}
+        >
+          <AppleSegmentedControl<PomodoroModeId>
+            layoutId="focus-mode-switch"
+            ariaLabel="Focus timer presets"
+            value={mode}
+            className="flex-wrap justify-center"
+            items={POMODORO_MODES.map((m) => ({
+              id: m.id,
+              label: m.label,
+              badge: formatSmartDuration(m.durationMins),
+              testId: `focus-mode-${m.id}`,
+            }))}
+            onChange={(id) => handleModeSwitch(id)}
+          />
+        </div>
+
+        {/* Custom User Timer (1–240 min) — glass ring, better input, Set as FlowButton */}
+        <form
+          onSubmit={handleApplyCustomTimer}
+          onClick={(e) => e.stopPropagation()}
+          className={cn(
+            'mt-2.5 inline-flex items-center gap-2 rounded-full border px-3 py-1 ring-1 ring-transparent transition',
+            mode === 'custom'
+              ? cn(
+                  'border-[var(--accent-border)] bg-[var(--accent-soft)]',
+                  'focus-within:ring-[var(--accent-primary)]/50 focus-within:bg-[var(--accent-soft)]/90',
+                )
+              : cn(
+                  'border-[var(--border-subtle)] bg-[var(--bg-glass)]',
+                  'hover:border-[var(--border-strong)] hover:bg-[var(--bg-glass)]/90',
+                ),
+            fadeClass,
+          )}
+        >
+          <label
+            htmlFor="focus-custom-timer-input"
+            className={cn(
+              'text-xs font-medium',
+              mode === 'custom'
+                ? 'text-[var(--accent-primary)]'
+                : 'text-[var(--text-muted)]',
+            )}
+          >
+            Custom
+          </label>
+          <input
+            id="focus-custom-timer-input"
+            data-testid="focus-custom-timer-input"
+            type="number"
+            min={MIN_CUSTOM_TIMER_MINS}
+            max={MAX_CUSTOM_TIMER_MINS}
+            value={customDraft}
+            onChange={(e) => setCustomDraft(e.target.value)}
+            aria-label="Custom timer minutes (1 to 240)"
+            className={cn(
+              'h-7 w-14 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-center font-mono text-xs text-[var(--text-primary)] tabular-nums focus:border-[var(--accent-primary)] focus:outline-none ring-1 ring-transparent focus:ring-[var(--accent-primary)]/60',
+              '[&::-webkit-outer-spin-button]:appearance-none',
+              '[&::-webkit-inner-spin-button]:appearance-none',
+            )}
+          />
+          <span className="text-xs text-[var(--text-muted)]">min</span>
+          <FlowButton
+            type="submit"
+            data-testid="focus-custom-timer-set-btn"
+            variant="accent"
+            size="sm"
+          >
+            Set
+          </FlowButton>
+        </form>
+
+        {/* Centerpiece Timer */}
+        <div className="my-4 sm:my-5">
+          <FocusTimerStage artifact={artifact} />
+        </div>
+
+        {/* Single Clean Start/Pause Pill + Subtle Secondary Actions */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="flex flex-wrap items-center justify-center gap-3"
+        >
+          {/* Main Start/Pause pill — larger, accent glow when running, haptic press scale */}
+          <FlowButton
+            variant="accent"
+            size="lg"
+            leadingIcon={
+              isRunning ? (
+                <Pause className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              )
+            }
+            onClick={() => {
+              toggleRun();
+              setZenRevealed(false);
+              playThemeSfx(effectiveTheme, 'tap', sfxOn);
+            }}
+            className={cn(
+              'min-w-[200px]',
+              isRunning
+                ? 'shadow-[0_0_24px_color-mix(in_srgb,var(--accent-primary)_45%,transparent)]'
+                : 'shadow-[var(--glass-rim)]',
+            )}
+          >
+            {isRunning ? 'Pause' : copy.focusCta}
+          </FlowButton>
+
+          <div className={cn('flex items-center gap-2', fadeClass)}>
+            {/* Reset — glass icon button, spring press */}
+            <FlowButton
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                reset();
+                playThemeSfx(effectiveTheme, 'tap', sfxOn);
+              }}
+              aria-label="Reset timer"
+              title="Reset"
+              className="min-w-[46px] min-h-[46px] p-0 hover:shadow-[var(--glass-rim)]"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            </FlowButton>
+
+            {/* Finish — glass icon button, spring press */}
+            <FlowButton
+              variant="ghost"
+              size="sm"
+              data-testid="complete-sprint-btn"
+              onClick={async () => {
+                const { outcome } = await completeCurrentSession({ manual: true });
+                setMomentumVisible(true);
+                const flowPct = Math.max(55, 100 - flowBreaksCount * 15);
+                setReceipt({
+                  durationMins: Math.max(1, outcome.durationMins),
+                  xpEarned: Math.max(15, outcome.durationMins * 2),
+                  flowPct,
+                  subject: plannedSubject || spotlightTask?.title || workspaceName,
+                  modeLabel:
+                    mode === 'stopwatch'
+                      ? 'Flowtime'
+                      : mode === 'marathon'
+                        ? 'Exam Sprint (90m)'
+                        : getEffectiveModeMeta(mode, customDurationMins).label,
+                  completedAtIso: new Date().toISOString(),
+                });
+                useLumiPresenceStore.getState().emitLumiEvent('crown_salute', 2000);
+              }}
+              aria-label="Complete session"
+              title="Complete session"
+              className="min-w-[46px] min-h-[46px] p-0 hover:shadow-[var(--glass-rim)]"
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+            </FlowButton>
+          </div>
+        </div>
+
+        {/* Post-Completion Momentum Pill & Ignition Roll-over */}
+        <AnimatePresence>
+          {momentumVisible ? (
+            <motion.div
+              data-testid="focus-momentum-pill"
+              initial={{ opacity: 0, y: 10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.96 }}
+              transition={PRESS_SPRING}
+              onClick={(e) => e.stopPropagation()}
+              className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 shadow-[var(--shadow-card)]"
+            >
+              <span className="text-xs font-medium text-[var(--text-primary)]">
+                {ignitionActive ? '5m Ignition complete' : 'Sprint logged'}
+              </span>
+              {ignitionActive ? (
+                <button
+                  type="button"
+                  data-testid="ignition-rollover-25m"
+                  onClick={() => {
+                    setIgnitionActive(false);
+                    setMode('pomodoro');
+                    setMomentumVisible(false);
+                    usePomodoroStore.getState().start();
+                  }}
+                  className="locus-accent-btn inline-flex min-h-[30px] items-center rounded-full px-3 text-xs font-semibold transition"
+                >
+                  Roll Over → Full 25m
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setMomentumVisible(false);
+                  void navigate({ to: '/batches' });
+                }}
+                className="locus-accent-btn inline-flex min-h-[30px] items-center rounded-full px-3 text-xs font-semibold transition"
+              >
+                Keep Momentum → Courses
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('short-break');
+                  setMomentumVisible(false);
+                  if (!usePomodoroStore.getState().isRunning) {
+                    toggleRun();
+                  }
+                }}
+                className="inline-flex min-h-[30px] items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                5m Break
+              </button>
+              <button
+                type="button"
+                onClick={() => setMomentumVisible(false)}
+                aria-label="Dismiss momentum prompt"
+                className="px-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                ×
+              </button>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        {/* Apple-Wallet Focus Receipt */}
+        <AnimatePresence>
+          {receipt ? (
+            <div onClick={(e) => e.stopPropagation()} className="mt-4 w-full max-w-lg">
+              <FocusReceiptCard receipt={receipt} onClose={() => setReceipt(null)} />
+            </div>
+          ) : null}
+        </AnimatePresence>
+
+        <WhisperQuote
+          variant="focus"
+          hidden={isRunning && !getEffectiveModeMeta(mode, customDurationMins).isBreak}
+          className="mt-5"
+        />
+      </section>
+
+      {/* Quiet Secondary Tray: Target Task + Soundscapes (fades while running) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={cn('focus-options mt-3 space-y-2.5', fadeClass)}
+      >
+        {/* Compact Target Task Row — glass surface, better select styling, accent mini complete button */}
+        <motion.div
+          whileTap={{ scale: 0.99 }}
+          transition={PRESS_SPRING}
+          className="glass-card flex items-center justify-between gap-3 rounded-locus-md px-4 py-3"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Target
+              className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+              aria-hidden="true"
+            />
+            {spotlightTask ? (
+              <>
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {openWorkspaceTasks.length > 1 ? (
+                    <AppleDropdown<string>
+                      size="sm"
+                      fullWidth
+                      ariaLabel="Select target task"
+                      value={spotlightTask.id}
+                      onChange={setSelectedTaskId}
+                      options={openWorkspaceTasks.map((task) => ({
+                        value: task.id,
+                        label: task.title,
+                      }))}
+                    />
+                  ) : (
+                    <span className="truncate text-sm font-medium text-[var(--text-primary)]">
+                      {spotlightTask.title}
+                    </span>
+                  )}
+                </div>
+                <span
+                  className="hidden h-1.5 w-1.5 shrink-0 rounded-full sm:inline-block ring-1 ring-white/60 shadow"
+                  style={{
+                    backgroundColor: PRIORITY_META[spotlightTask.priority].color,
+                  }}
+                  aria-hidden="true"
+                />
+              </>
+            ) : (
+              <Link
+                to="/tasks"
+                className="text-xs text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+              >
+                No open tasks in {workspaceName} — add one in Tasks
+              </Link>
+            )}
+          </div>
+
+          {spotlightTask ? (
+            <FlowButton
+              variant="accent"
+              size="sm"
+              onClick={() => void handleCompleteTargetTask(spotlightTask.id)}
+              aria-label={`Mark '${spotlightTask.title}' done`}
+              className="min-w-[40px] min-h-[40px] p-0"
+            >
+              <Check className="h-4 w-4 fill-current" aria-hidden="true" />
+            </FlowButton>
+          ) : null}
+        </motion.div>
+
+        {/* Compact Utility Bar: Ambient Soundscape Drawer Trigger + Auto-Pause */}
+        <motion.div
+          whileTap={{ scale: 0.99 }}
+          transition={PRESS_SPRING}
+          className="glass-card rounded-locus-md px-4 py-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {/* Ambient mute toggle — glass pill */}
+              <FlowButton
+                variant="ghost"
+                size="sm"
+                onClick={toggleAmbientPause}
+                aria-label={
+                  isAmbientPaused ? 'Resume soundscape' : 'Mute soundscape'
+                }
+                className={cn(
+                  'min-w-[46px] min-h-[46px] p-0',
+                  (isAmbientPaused || activeAmbientCount === 0) &&
+                    'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                  !(isAmbientPaused || activeAmbientCount === 0) &&
+                    'text-[var(--accent-primary)] shadow-[var(--glass-rim)]',
+                )}
+              >
+                {isAmbientPaused || activeAmbientCount === 0 ? (
+                  <VolumeX className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+                )}
+              </FlowButton>
+
+              <FlowButton
+                type="button"
+                onClick={() => setAmbientOpen((prev) => !prev)}
+                aria-expanded={ambientOpen}
+                variant="ghost"
+                size="sm"
+                className="min-h-[40px] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap hover:text-[var(--text-primary)] hover:shadow-[var(--glass-rim)]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  Soundscapes
+                  {activeAmbientCount > 0 ? ` (${activeAmbientCount})` : ''}
+                </span>
+              </FlowButton>
+            </div>
+
+            <div className="flex items-center gap-4 text-xs text-[var(--text-muted)]">
+              {/* Auto-pause video switch — better toggle styling */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoPauseVideo}
+                onClick={() => {
+                  toggleAutoPauseVideo();
+                  playThemeSfx(effectiveTheme, 'tap', sfxOn);
+                }}
+                className={cn(
+                  'inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap transition',
+                  'rounded-full px-3 py-1.5',
+                  autoPauseVideo
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold shadow-[var(--glass-rim)]'
+                    : 'bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]',
+                )}
+              >
+                <VideoOff
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    autoPauseVideo && 'text-[var(--accent-primary)]',
+                  )}
+                  aria-hidden="true"
+                />
+                <span>Auto-pause video</span>
+                <span className="font-mono font-medium text-[var(--text-primary)]">
+                  {autoPauseVideo ? 'On' : 'Off'}
+                </span>
+              </button>
+
+              <span className="hidden font-mono tabular-nums sm:inline">
+                {completedSessions} sessions
+              </span>
+            </div>
+          </div>
+
+          {ambientOpen ? (
+            <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {/* Preset buttons — rounded-full with hover depth */}
+                  {AMBIENT_PRESETS.map((preset) => (
+                    <FlowButton
+                      key={preset.id}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        applyAmbientPreset(preset.mix);
+                        playThemeSfx(effectiveTheme, 'tap', sfxOn);
+                      }}
+                      className={cn(
+                        'rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]',
+                        'hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] hover:shadow-[var(--glass-rim)]',
+                      )}
+                    >
+                      {preset.name}
+                    </FlowButton>
+                  ))}
+                </div>
+                {activeAmbientCount > 0 ? (
+                  <FlowButton
+                    type="button"
+                    onClick={silenceAmbient}
+                    variant="ghost"
+                    size="sm"
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    Clear
+                  </FlowButton>
+                ) : null}
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {AMBIENT_CHANNELS.map((ch) => {
+                  const value = ambientVolumes[ch.id] ?? 0;
+                  const pct = Math.round(value * 100);
+                  return (
+                    <div key={ch.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <label
+                          htmlFor={`focus-ambient-${ch.id}`}
+                          className="text-[var(--text-secondary)]"
+                        >
+                          {ch.label}
+                        </label>
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                          {pct}%
+                        </span>
+                      </div>
+                      <input
+                        id={`focus-ambient-${ch.id}`}
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={pct}
+                        onChange={(e) =>
+                          setAmbientChannel(ch.id, Number(e.target.value) / 100)
+                        }
+                        aria-label={`${ch.label} volume`}
+                        className={cn(
+                          'h-1.5 w-full cursor-pointer accent-[var(--accent-primary)] rounded-full',
+                          'bg-[var(--bg-pill-track)]',
+                          '[&::-webkit-slider-runnable-track]:bg-[var(--bg-pill-track)]',
+                          '[&::-webkit-slider-runnable-track]:h-1.5',
+                          '[&::-webkit-slider-runnable-track]:rounded-full',
+                          '[&::-webkit-slider-thumb]:w-4',
+                          '[&::-webkit-slider-thumb]:h-4',
+                          '[&::-webkit-slider-thumb]:bg-[var(--accent-primary)]',
+                          '[&::-webkit-slider-thumb]:rounded-full',
+                          '[&::-webkit-slider-thumb]:cursor-pointer',
+                          '[&::-webkit-slider-thumb]:shadow-[var(--glass-rim)]',
+                          'focus:outline-none focus:ring-[var(--accent-primary)]/40',
+                        )}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </motion.div>
+      </div>
+    </div>
+  );
+}

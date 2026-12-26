@@ -1,0 +1,202 @@
+.lesson-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.lesson-row :is(a, button, select),
+.lesson-switch button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 10px;
+  text-decoration: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.lesson-row
+  :is(button, a, select):is(
+    :hover,
+    :focus-visible,
+    [aria-pressed='true'],
+    [aria-current='true'],
+    [aria-selected='true']
+  ),
+.lesson-switch button:is(:hover, :focus-visible, [aria-selected='true']) {
+  color: var(--accent-primary);
+  background: var(--accent-soft);
+  outline: none;
+}
+.lesson-row button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.lesson-bar .lesson-row {
+  gap: 8px;
+}
+.lesson-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  row-gap: 16px;
+}
+.lesson-resizer {
+  display: none;
+}
+.lesson-cinema [data-testid='locus-player']:not(:fullscreen):not(.flex-row) {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+.lesson-actions {
+  padding: 12px 0;
+  gap: 4px;
+}
+.lesson-actions :is(button, select),
+.lesson-chapters button {
+  background: var(--bg-pill-track);
+  font-size: 11px;
+  font-weight: 600;
+}
+.lesson-actions select {
+  color: var(--text-primary);
+  max-width: 110px;
+}
+.lesson-actions option {
+  background: var(--bg-surface);
+}
+.lesson-actions .lesson-finish {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+.lesson-chapters {
+  padding-bottom: 12px;
+}
+.lesson-chapters button {
+  border-radius: 999px;
+  max-width: 340px;
+  overflow: hidden;
+  justify-content: start;
+}
+.lesson-dock {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+}
+.lesson-tabs,
+.lesson-switch {
+  padding: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.lesson-tabs button {
+  font-weight: 600;
+}
+.lesson-time {
+  font: 600 12px monospace;
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+.lesson-time:hover {
+  text-decoration: underline;
+}
+.lesson-switch {
+  display: flex;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  overflow: auto;
+}
+.lesson-switch button {
+  flex: 1;
+  padding: 0 5px;
+}
+.lesson-cockpit {
+  scroll-margin-top: 75px;
+}
+[data-mode='light'] :is(.lesson-dock, .lesson-bar, .lesson-split) {
+  --text-primary: #0f172a;
+  --bg-surface: #fff;
+  --bg-canvas: #f5f5f7;
+}
+[data-mode='extra-dark'] :is(.lesson-dock, .lesson-bar, .lesson-split) {
+  --bg-canvas: #000;
+  --bg-surface: #000;
+}
+
+/* The lesson actions already carry navigation, notes, speed and theater. */
+.lesson-cinema
+  [data-study-controls='true'][data-docked='below']
+  :is(
+    [data-testid='control-bar-prev-btn'],
+    [data-testid='control-bar-next-btn'],
+    [data-testid='player-note-btn'],
+    [data-testid='player-theater-btn'],
+    [data-testid='speed-menu-trigger']
+  ) {
+  display: none;
+}
+.lesson-cinema [data-docked='below'] {
+  container-type: inline-size;
+  overflow: visible;
+}
+@container (max-width:640px) {
+  .lesson-cinema [data-testid='player-chapters-btn'] {
+    max-width: 90px;
+  }
+  .lesson-cinema [data-testid='player-flag-btn'] span,
+  .lesson-cinema [data-testid='player-captions-btn'] span {
+    display: none;
+  }
+}
+@media (max-width: 639px) {
+  .lesson-bar .lesson-row {
+    gap: 2px;
+    justify-content: space-between;
+    font-size: 11px;
+  }
+  .lesson-bar .lesson-row :is(button, a) {
+    padding: 0 6px;
+  }
+  .lesson-actions {
+    gap: 3px;
+  }
+  .lesson-actions h2 {
+    min-width: 72px;
+    font-size: 12px;
+  }
+  .lesson-actions :is(button, select) {
+    padding: 0 5px;
+    gap: 2px;
+  }
+  .lesson-actions .lesson-finish {
+    min-width: 30px;
+  }
+}
+@media (max-width: 1023px) {
+  .lesson-cockpit > div {
+    display: flex;
+    flex-direction: column;
+  }
+  .lesson-cockpit > div > :not(.lesson-switch) {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .lesson-cockpit .lesson-switch {
+    background: var(--bg-surface);
+    order: 2;
+    position: relative;
+  }
+}

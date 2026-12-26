@@ -1,0 +1,173 @@
+.study-skin {
+  --mat: var(--bg-surface);
+  --rim: color-mix(in srgb, var(--accent-primary) var(--rim-alpha), transparent);
+  background-color: color-mix(in srgb, var(--mat) var(--surface-alpha), transparent);
+  border: 1px solid color-mix(in srgb, var(--rim) 45%, var(--border-strong));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--rim) 20%, transparent),
+    0 4px 24px color-mix(in srgb, var(--rim) 20%, transparent);
+  color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.skin-glass {
+  backdrop-filter: blur(16px);
+}
+.skin-terminal {
+  font-family: ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.skin-terminal h3:before {
+  content: '> ';
+  color: var(--accent-primary);
+}
+.skin-paper {
+  --mat: color-mix(in srgb, var(--bg-surface), #ce9556 10%);
+}
+.skin-paper h3,
+.skin-paper blockquote,
+button.skin-paper {
+  font-family: Georgia, serif;
+  font-size: 1.05rem;
+}
+.skin-dot-matrix {
+  background-image: radial-gradient(
+    color-mix(in srgb, currentColor 11%, transparent) 0.8px,
+    transparent 1px
+  );
+  background-size: 6px 6px;
+  --accent-primary: var(--text-primary);
+}
+.skin-oled-minimal {
+  --mat: white;
+  box-shadow: none;
+  border-color: var(--border-subtle);
+}
+[data-mode='extra-dark'] .skin-oled-minimal {
+  --mat: #000;
+}
+.study-ui {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.study-ui h3 {
+  font-weight: 650;
+  letter-spacing: 0.015em;
+}
+.study-ui :is(button, input, select, a) {
+  min-height: 36px;
+  min-width: 36px;
+  cursor: pointer;
+  outline: none;
+}
+.study-ui :is(button, input, select, a):not(.study-skin) {
+  border-radius: 12px;
+  padding: 4px 8px;
+}
+.study-ui :is(input:not([type='range']), select, button:not(.study-skin)) {
+  background: var(--bg-pill-track);
+  color: var(--text-primary);
+}
+.study-ui
+  :is(
+    button:hover,
+    a:hover,
+    button[aria-pressed='true'],
+    [role='switch'][aria-checked='true'],
+    :focus-visible
+  ) {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-primary);
+}
+.study-ui small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.study-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.study-face {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.widget-layout-edit button,
+[data-testid='add-module-catalog-drawer'] button,
+[data-testid='dashboard-countdown-strip'] :is(button, input),
+[data-testid='countdown-popover'] :is(button, input, select) {
+  min-height: 36px;
+  min-width: 36px;
+  outline: none;
+}
+.widget-layout-edit button {
+  display: inline-grid;
+  place-content: center;
+}
+[data-testid='dashboard-countdown-strip'] :is(button, input):focus-visible,
+[data-testid='countdown-popover'] :is(button, input, select):focus-visible,
+.widget-layout-edit button:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent-primary);
+}
+.study-ui button:disabled {
+  cursor: default;
+}
+.study-ui button[aria-current] {
+  background: transparent;
+}
+
+[data-testid='modular-widget-grid'] {
+  scrollbar-width: thin;
+}
+[data-testid='desk-module-card-smart-stack'] .study-ui .study-face {
+  min-height: 158px;
+}
+
+.cassette-face {
+  justify-content: space-evenly;
+  container-type: inline-size;
+}
+.tape-shell {
+  isolation: isolate;
+  box-shadow: inset 0 0 0 3px var(--border-subtle);
+}
+.tape-shell:after {
+  content: '';
+  position: absolute;
+  inset: auto 19% 3px;
+  height: 12%;
+  border-radius: 5px 5px 2px 2px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+.tape-window {
+  position: absolute;
+  inset: 24% 9%;
+  border-radius: 99px;
+  background:
+    repeating-linear-gradient(90deg, var(--border-strong) 0 1px, transparent 1px 5px),
+    color-mix(in srgb, var(--bg-canvas) 55%, transparent);
+  border: 1px solid var(--border-strong);
+}
+@container (min-width:430px) {
+  .tape-shell {
+    width: 9rem;
+    height: 5.5rem;
+    margin-right: 6px;
+  }
+  .tape-shell svg {
+    width: 2.45rem;
+    height: 2.45rem;
+  }
+  .cassette-face h3 {
+    font-size: 1.1rem;
+  }
+}

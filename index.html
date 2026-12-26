@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-mode="extra-dark" data-finish="frosted-glass" data-theme="default" data-font-pairing="clean-sans" data-density="spacious">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>LOCUS — Quiet Learning Workspace</title>
+    <meta
+      name="description"
+      content="Distraction-free learning workspace combining chaptered video lectures, PDF annotation, timestamped notes, and deep focus sessions."
+    />
+    <meta property="og:title" content="LOCUS — Quiet Learning Workspace" />
+    <meta
+      property="og:description"
+      content="Distraction-free learning workspace combining chaptered video lectures, PDF annotation, timestamped notes, and deep focus sessions."
+    />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="LOCUS — Quiet Learning Workspace" />
+    <meta
+      name="twitter:description"
+      content="Distraction-free learning workspace combining chaptered video lectures, PDF annotation, timestamped notes, and deep focus sessions."
+    />
+    <meta name="twitter:image" content="/og-image.png" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="LOCUS" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      (function () {
+        try {
+          var raw =
+            window.localStorage.getItem('locus_theme_prefs_v1') ||
+            window.localStorage.getItem('locus:theme:v2');
+          if (!raw) return;
+          var prefs = JSON.parse(raw);
+          if (!prefs || typeof prefs !== 'object') return;
+          var root = document.documentElement;
+          var mode =
+            prefs.colorMode === 'light' ||
+            (prefs.colorMode == null && prefs.surfaceMode === 'light')
+              ? 'light'
+              : 'extra-dark';
+          var finish =
+            prefs.surfaceFinish === 'liquid-glass' ||
+            prefs.surfaceFinish === 'minimalist' ||
+            prefs.surfaceFinish === 'frosted-glass'
+              ? prefs.surfaceFinish
+              : 'frosted-glass';
+          var theme = prefs.themeId || 'studio-matte';
+          var fontPairing =
+            prefs.fontPairing === 'editorial-serif' ||
+            prefs.fontPairing === 'technical-mono'
+              ? prefs.fontPairing
+              : 'clean-sans';
+          var density =
+            prefs.uiDensity === 'compact' ? 'compact' : 'spacious';
+          root.dataset.mode = mode;
+          root.dataset.finish = finish;
+          root.dataset.theme = theme;
+          root.dataset.fontPairing = fontPairing;
+          root.dataset.density = density;
+          if (prefs.customAccentOverride) {
+            root.dataset.customAccent = 'true';
+          }
+          if (typeof prefs.primaryHex === 'string') {
+            root.style.setProperty('--user-primary', prefs.primaryHex);
+          }
+          if (typeof prefs.secondaryHex === 'string') {
+            root.style.setProperty('--user-secondary', prefs.secondaryHex);
+          }
+          if (typeof prefs.paperWarmth === 'number' && Number.isFinite(prefs.paperWarmth)) {
+            var clampedWarmth = Math.max(0, Math.min(100, Math.round(prefs.paperWarmth)));
+            var warmthPct = Number(((clampedWarmth / 100) * 16).toFixed(1));
+            root.style.setProperty('--paper-warmth-pct', warmthPct + '%');
+          }
+          if (typeof prefs.wallpaperBlur === 'number' && Number.isFinite(prefs.wallpaperBlur)) {
+            root.style.setProperty('--wallpaper-blur', prefs.wallpaperBlur + 'px');
+          }
+          if (typeof prefs.wallpaperDim === 'number' && Number.isFinite(prefs.wallpaperDim)) {
+            root.style.setProperty('--wallpaper-dim', String(prefs.wallpaperDim));
+          }
+          if (prefs.textScale === 'compact') {
+            root.style.setProperty('--locus-text-scale', '0.94');
+            root.dataset.textScale = 'compact';
+          } else if (prefs.textScale === 'comfortable') {
+            root.style.setProperty('--locus-text-scale', '1.08');
+            root.dataset.textScale = 'comfortable';
+          } else {
+            root.style.setProperty('--locus-text-scale', '1');
+            root.dataset.textScale = 'default';
+          }
+          if (typeof prefs.fontId === 'string') {
+            root.dataset.fontId = prefs.fontId;
+          }
+          root.dataset.fontScope = prefs.fontScope === 'reading' ? 'reading' : 'entire';
+        } catch (e) {
+          // Ignore malformed localStorage
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  </head>
+  <body class="antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

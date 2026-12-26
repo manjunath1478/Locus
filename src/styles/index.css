@@ -1,0 +1,496 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-mode="extra-dark"], [data-mode="extra-dark"] *));
+@import "../theme/themes.css";
+@import "../theme/iconSurfaceCompat.css";
+
+@theme {
+  --font-display: var(--locus-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif);
+  --font-sans: var(--locus-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --radius-lg: var(--radius-sm);
+  --radius-xl: var(--radius-md);
+  --radius-2xl: var(--radius-card);
+  --radius-3xl: var(--radius-modal);
+  --radius-locus-xs: var(--locus-r-xs);
+  --radius-locus-sm: var(--locus-r-sm);
+  --radius-locus-md: var(--locus-r-md);
+  --radius-locus-lg: var(--locus-r-lg);
+}
+
+@layer base {
+  :root {
+    --locus-text-scale: 1;
+    --locus-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --locus-font-reading: var(--locus-font-sans);
+
+    /* Strict 6-Level Global Type Scale */
+    --locus-type-page-title: 1.5625rem;   /* 25px (24-26px) */
+    --locus-type-section: 1.09375rem;     /* 17.5px (17-18px) */
+    --locus-type-card: 0.9375rem;         /* 15px */
+    --locus-type-body: 0.90625rem;        /* 14.5px (14-15px) */
+    --locus-type-meta: 0.8rem;            /* 12.8px (12.5-13px) */
+    --locus-type-micro: 0.6875rem;        /* 11px */
+  }
+
+  html {
+    font-size: calc(16px * var(--locus-text-scale, 1));
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100dvh;
+    overflow-x: clip;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--locus-font-sans, var(--font-sans));
+    font-size: var(--locus-type-body);
+    line-height: 1.625;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    letter-spacing: -0.025em;
+  }
+
+  /* Tabular numerals across timers, streaks, durations, percentages & counters */
+  time,
+  .tabular-nums,
+  [data-testid*="timer"],
+  [data-testid*="streak"],
+  [data-testid*="clock"],
+  [data-testid*="duration"],
+  [data-testid*="progress"],
+  [data-testid*="pct"],
+  [data-testid*="counter"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text-primary);
+  }
+
+  html[data-iris-active='true'],
+  html[data-iris-active='true'] body,
+  html[data-iris-active='true'] #root {
+    transition: none !important;
+  }
+}
+
+/* Subtle macOS-style scrollbars on pointer devices */
+@media (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--text-muted) 26%, transparent);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+}
+
+/* =============================================================================
+   Strict 6-Level Global Type Scale & Reading-Scope Typography
+   ============================================================================= */
+.locus-type-page-title {
+  font-size: var(--locus-type-page-title);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.locus-type-section {
+  font-size: var(--locus-type-section);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.locus-type-card {
+  font-size: var(--locus-type-card);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.locus-type-body {
+  font-size: var(--locus-type-body);
+  line-height: 1.625;
+}
+
+.locus-type-meta {
+  font-size: var(--locus-type-meta);
+  line-height: 1.45;
+}
+
+.locus-type-micro {
+  font-size: var(--locus-type-micro);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+/* Reading-Scope Font Application: Notes, Flashcards, Stickies & AI Reading Panes */
+.locus-reading-pane,
+[data-reading-pane="true"],
+.note-sheet,
+.note-sheet :where(p, li, blockquote, textarea, input[data-testid="note-editor-title"], .ProseMirror),
+[data-testid="flashcard-flip-stage"] :where(p, div),
+[data-testid="ai-side-drawer"] .prose,
+[data-testid="ai-studio-shell"] .prose,
+[data-testid="lumi-popover"] .prose {
+  font-family: var(--locus-font-reading, var(--locus-font-sans, var(--font-sans)));
+}
+
+/* =============================================================================
+   Apple-grade typographic calibration (unlayered so it settles over utilities)
+   ============================================================================= */
+.font-display {
+  letter-spacing: -0.024em;
+}
+
+/* Retire tracked-uppercase "AI eyebrow" labels in favour of calm sentence case */
+.uppercase {
+  text-transform: none;
+  letter-spacing: 0.006em;
+}
+
+h1.uppercase,
+h2.uppercase,
+.font-display.uppercase {
+  letter-spacing: -0.024em;
+}
+
+/* =============================================================================
+   Sticky Walls — 7 Curated Writing Font Styles
+   ============================================================================= */
+.font-sticky-caveat {
+  font-family: "Caveat", cursive;
+}
+
+.font-sticky-architects {
+  font-family: "Architects Daughter", cursive;
+}
+
+.font-sticky-kalam {
+  font-family: "Kalam", cursive;
+}
+
+.font-sticky-patrick {
+  font-family: "Patrick Hand", cursive;
+}
+
+.font-sticky-lora {
+  font-family: "Lora", Georgia, serif;
+}
+
+.font-sticky-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.font-sticky-sans {
+  font-family: var(--font-sans);
+}
+
+/* =============================================================================
+   Music Studio — Crisp Equalizer Bar Keyframes
+   ============================================================================= */
+@keyframes locus-eq-pulse {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.locus-eq-bar {
+  transform-origin: bottom center;
+  animation: locus-eq-pulse 0.85s ease-in-out infinite;
+}
+
+@keyframes locus-vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.locus-vinyl-spin {
+  animation: locus-vinyl-spin 12s linear infinite;
+  animation-play-state: running;
+  will-change: transform;
+}
+
+.locus-vinyl-spin.is-paused {
+  animation-play-state: paused;
+}
+
+.locus-reel-spin {
+  animation: locus-vinyl-spin 3.8s linear infinite;
+  animation-play-state: running;
+  will-change: transform;
+}
+
+.locus-reel-spin.is-paused {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .locus-eq-bar {
+    animation: none;
+    transform: scaleY(0.75);
+  }
+  .locus-vinyl-spin,
+  .locus-reel-spin {
+    animation: none;
+  }
+}
+
+/* =============================================================================
+   PDF Studio Pro — pdfjs-dist v4 TextLayer & Search Match Highlights
+   ============================================================================= */
+.pdf-text-layer.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: var(--accent-primary);
+  z-index: 5;
+}
+
+.pdf-text-layer.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer.textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+.pdf-text-layer.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+
+.pdf-text-layer.textLayer .endOfContent.active {
+  top: 0;
+}
+
+.pdf-text-layer.textLayer ::selection {
+  background: color-mix(in srgb, var(--accent-primary) 34%, transparent);
+  color: transparent;
+}
+
+.pdf-search-match-rect {
+  position: absolute;
+  border-radius: 2px;
+  pointer-events: none;
+  background-color: rgba(250, 204, 21, 0.38);
+  outline: 1px solid rgba(250, 204, 21, 0.72);
+}
+
+.pdf-search-match-rect.is-active {
+  background-color: color-mix(in srgb, var(--accent-primary) 42%, transparent);
+  outline: 2px solid var(--accent-primary);
+}
+
+/* =============================================================================
+   LOCUS Video Player — Native Fullscreen, YouTube Fill & Mobile Landscape Stage
+   ============================================================================= */
+[data-testid="locus-player"]:fullscreen,
+[data-testid="locus-player"]:-webkit-full-screen {
+  width: 100dvw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  background: #000000 !important;
+}
+
+[data-testid="yt-frame-wrapper"] > *,
+[data-testid="yt-frame-wrapper"] iframe {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+/* Hide shell chrome and neutralize ancestor transforms/overflow during mobile rotated landscape fallback */
+html[data-player-rotated-fs="true"] [data-player-ancestor="true"] {
+  transform: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+  position: static !important;
+  z-index: auto !important;
+  contain: none !important;
+}
+
+.locus-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.locus-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* =============================================================================
+   StandBy Mode — Authentic 4-Layer CSS 3D Hinged Split-Flap Animation
+   ============================================================================= */
+.locus-flip-stage {
+  perspective: 900px;
+}
+
+.locus-flip-plane {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+@keyframes locus-flip-top {
+  0% {
+    transform: rotateX(0deg);
+    filter: brightness(1);
+  }
+  100% {
+    transform: rotateX(-90deg);
+    filter: brightness(0.55);
+  }
+}
+
+@keyframes locus-flip-bottom {
+  0% {
+    transform: rotateX(90deg);
+    filter: brightness(0.55);
+  }
+  100% {
+    transform: rotateX(0deg);
+    filter: brightness(1);
+  }
+}
+
+.locus-flip-top-anim {
+  transform-origin: bottom center;
+  animation: locus-flip-top 240ms cubic-bezier(0.37, 0.01, 0.94, 0.35) forwards;
+}
+
+.locus-flip-bottom-anim {
+  transform-origin: top center;
+  transform: rotateX(90deg);
+  animation: locus-flip-bottom 240ms cubic-bezier(0.15, 0.45, 0.28, 1) 240ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .locus-flip-top-anim,
+  .locus-flip-bottom-anim {
+    animation: none;
+    transform: none;
+  }
+}
+
+/* =============================================================================
+   Step 1 Shell Upgrade — Full-width 48px macOS Menu Bar + Tree Sidebar
+   ============================================================================= */
+.locus-sidebar-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.locus-sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+html body [data-layout="workspace"] {
+  --bar-height: 48px;
+  --workspace-height: calc(100dvh - 48px);
+  padding-inline-start: 0;
+}
+
+@media (max-width: 767px) {
+  html body [data-layout="workspace"] {
+    --bar-height: 48px;
+    --workspace-height: calc(100dvh - 48px);
+  }
+}
+
+html[data-player-rotated-fs='true'] [data-testid="workspace-sidebar"],
+html[data-player-rotated-fs='true'] [data-testid="top-hud"] {
+  display: none;
+}
+
+/* Remove focus outline box when typing in any text field across LOCUS */
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+[contenteditable="true"]:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* KaTeX 0.16 (rehype-katex) vs 0.19 CSS compatibility: ensure overline/underline/frac bars render cleanly */
+.katex .katex-html > .newline {
+  display: block;
+}
+.katex .base,
+.katex .strut {
+  display: inline-block;
+}
+.katex .hdashline,
+.katex .hline,
+.katex .mfrac .frac-line,
+.katex .overline .overline-line,
+.katex .rule,
+.katex .underline .underline-line {
+  min-height: 1px;
+  border-color: currentColor;
+}
+.katex .hline,
+.katex .mfrac .frac-line,
+.katex .overline .overline-line,
+.katex .underline .underline-line {
+  border-bottom-style: solid;
+  border-bottom-color: currentColor;
+  display: inline-block;
+  width: 100%;
+}
+.katex .hdashline {
+  border-bottom-style: dashed;
+  border-bottom-color: currentColor;
+  display: inline-block;
+  width: 100%;
+}

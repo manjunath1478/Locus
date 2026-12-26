@@ -1,0 +1,44 @@
+/* LOCUS — Universal 3-Axis Icon Surface Compatibility
+ * Import in src/styles/index.css so every 3D WebP icon pops cleanly across
+ * both Modes (Extra Dark OLED #000000, Light),
+ * all 3 Surface Finishes (100% Liquid Glass, Frosted Glass, Minimalist),
+ * and all 7 Personalized Theme Packs.
+ */
+
+.locus-icon-3d {
+  width: var(--icon-size, 40px);
+  height: var(--icon-size, 40px);
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease;
+}
+
+/* Extra Dark OLED × Liquid Glass & Frosted Glass: crisp rim + luminous theme-tinted depth */
+[data-mode="extra-dark"][data-finish="liquid-glass"] .locus-icon-3d,
+[data-mode="extra-dark"][data-finish="frosted-glass"] .locus-icon-3d {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.2))
+          drop-shadow(0 6px 14px var(--icon-glow, rgba(255, 255, 255, 0.1)));
+}
+
+/* Extra Dark OLED × Minimalist: crisp subtle rim separation, zero glow spill */
+[data-mode="extra-dark"][data-finish="minimalist"] .locus-icon-3d {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.22))
+          drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+
+/* Light Mode × Liquid Glass & Frosted Glass: grounded natural studio shadow */
+[data-mode="light"][data-finish="liquid-glass"] .locus-icon-3d,
+[data-mode="light"][data-finish="frosted-glass"] .locus-icon-3d {
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.22));
+}
+
+/* Light Mode × Minimalist: crisp flat shadow, zero glow spill */
+[data-mode="light"][data-finish="minimalist"] .locus-icon-3d {
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.16));
+}
+
+/* Default theme: subtly harmonize icons with live user-picked primary/secondary glow */
+[data-theme="default"] .locus-icon-3d:hover {
+  filter: drop-shadow(0 6px 16px color-mix(in srgb, var(--user-primary, #8B5CF6) 45%, transparent));
+}

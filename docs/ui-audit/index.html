@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOCUS · Workspace review</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#0d1015;color:#e4edf5;font:16px/1.55 system-ui;max-width:1280px;padding:4vw}header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}header,small{color:#8dbdff;letter-spacing:.1em;font:600 13px monospace;text-transform:uppercase}h1{font-size:clamp(36px,6vw,74px);letter-spacing:-.055em;line-height:1.02;margin:48px 0 16px}h2{letter-spacing:-.04em;font-size:27px;margin:36px 0 18px}p{max-width:78ch;color:#b5c1d1}button,select{color:inherit;background:#191f29;border:1px solid #344154;padding:10px 14px;border-radius:12px;cursor:pointer;font:inherit;max-width:100%}button[aria-pressed=true]{background:#acd2ff;color:#102644}nav{margin:30px 0 12px}figure{margin:0;min-width:0;flex:1;text-align:center}figcaption{padding:10px;color:#aabbce;font-size:14px}img{max-width:100%;max-height:72vh;border-radius:15px;border:1px solid #324054}article{margin:10px 0;border-top:1px solid #303947;padding:16px 0;display:grid;grid-template-columns:1fr 2fr;gap:18px}article p{margin:0}strong{color:#93ddbd}.row{align-items:start}summary{cursor:pointer;padding-block:16px}a{color:#aed0ff}li{padding:6px} @media(max-width:700px){article{display:block}figure{flex-basis:100%}nav{justify-content:start}}
+</style>
+<header>LOCUS &nbsp; / &nbsp; Interface review <span>Batchify + StudyVibe</span></header>
+<h1>One tree across Batchify</h1>
+<p>The sidebar sets the pattern. A line runs beneath each folder icon and curves into the last item. The same structure now connects modules, lessons, resources, nested code files and library folders. Lesson rows keep space for watch progress and completion controls.</p>
+<nav><select aria-label="Screen" id="screen"></select><div><button id="mobile">390 px</button> <button id="desktop">1440 px</button></div></nav>
+<div class="row" id="shots"></div>
+<p>Open an image to inspect it at full size. The captures use isolated demo sessions. Dates, progress and selected tabs may differ between runs.</p>
+<h2>Findings and changes</h2>
+<article><b>Course navigation</b><p>Different indentations and flat file paths made it difficult to track parent folders. The updated branches use a 19 px line offset and 33 px indent. In the player, virtualized lessons calculate the final curve from the filtered module. Arrow keys, Home and End move through the course tree. Left returns to the parent or collapses it. Right expands or enters it.</p></article>
+<article><b>Small screens</b><p>Whiteboard actions overlapped, collection labels lost space and the PDF title was nearly hidden. Collection controls now wrap, PDF actions use a second row and course titles scale down. Mind maps center on the selected node.</p></article>
+<article><b>Offline courses</b><p>Missing remote covers left broken image placeholders. Local artwork now fills the cover area when the image fails. Remaining time and module counts also use corrected wording.</p></article>
+<article><b>Task status</b><p>Finished tasks with a past due date could still display Overdue. Completed tasks are now excluded from that warning.</p></article>
+<article><b>Keyboard and touch</b><p>Shared focus outlines, larger mobile controls, accessible names for the whiteboard menu and strict guard switch, and less crowded search fields improve navigation. The Code Studio explorer makes room for filenames when edit actions are hidden.</p></article>
+<h2>Test coverage</h2><p id="results">No uncaught exceptions, console errors, visible broken images or page-level horizontal overflow were detected in the verified captures. The production review covers 34 route variants at two widths, including redirects. Keyboard checks covered expanding a chapter, focusing its first and last lessons and returning to the parent. Other checks covered filtering, opening the module inspector, player chapters, code files, library folders and offline fallback images. TypeScript, the production build and 329 automated tests passed.</p>
+<p>Local Chrome with isolated demo data at 390 × 844 and 1440 × 900. The route sweep includes aliases and redirects. External HTTPS was blocked to exercise offline behavior. Live sign-in, cloud sync, external models, streaming, real devices and screen-reader behavior remain unverified.</p>
+<details><summary>Additional interaction captures from the initial review</summary><ul id="extra"></ul></details>
+<h2>Remaining checks</h2><p>The roadmap search hint is shortened on narrow screens. In 41 of 68 captures, at least one control measured under 24 px in one dimension. This flags items for review and does not account for spacing or target-size exceptions. Compact player controls, analytics cells and drawing tools need further touch testing. The production build warns that some minified bundles exceed 4,000 kB. Check cold start on slower devices. The build also reports a third-party Mermaid annotation warning.</p>
+<script>
+const names='Dashboard|Courses|Course overview|Lecture player|Roadmap tree|Course studio|Code Studio|Library|Revision|Focus|Study|Study mode|Music|Tasks|Sticky walls|Planner|Habits|Analytics|AI Studio|Tools|Flashcards|Formulas|Quizzes|Goals|Mind maps|Whiteboard|Settings|Theme editor|Standby|Desk display|Dashboard alias|Welcome|Auth with session|Missing route'.split('|')
+const list=document.querySelector('#screen')
+const mobile=document.querySelector('#mobile'), desktop=document.querySelector('#desktop'), shots=document.querySelector('#shots'), extra=document.querySelector('#extra')
+const special={syllabus:'Episodes & modules',chapters:'Player chapters',inspector:'Module inspector',files:'Code files',folders:'Library folders',collapsed:'Collapsed course',cram:'Exam cram',pdf:'PDF reader'}
+for(const [id,label] of [...Object.entries(special),...Object.entries(names)])list.add(new Option(label,id))
+list.value="4"
+let width=1440
+function render(){
+const id=list.value
+mobile.setAttribute('aria-pressed',width===390)
+desktop.setAttribute('aria-pressed',width===1440)
+const pair=id in special?[[special[id],'after/'+id+width]]:[['Before',width+'-'+id],['After','after/'+width+'-'+id]]
+shots.innerHTML=pair.map(([caption,file])=>'<figure><figcaption>'+caption+'</figcaption><a href="'+file+'.webp"><img alt="'+list.selectedOptions[0].text+' '+caption+'" src="'+file+'.webp"></a></figure>').join('')
+}
+mobile.onclick=()=>{width=390;render()}
+desktop.onclick=()=>{width=1440;render()}
+list.onchange=render
+render()
+for(const file of ["ai-light","auth-desktop","auth-mobile","board","code-output1440","code-output390","code-ready1440","code-ready390","code-run1440","code-run390","countdown","data-account","desk-display","edit-widgets","empty-task","esc-models","library-list","light","mindmap","models","more","navigation","new-task","next-card","pdf","quiz","ritual","schedule-created","schedule","study-start","study-sync","task-saved","timer-reset","timer","whiteboard","widgets"])extra.insertAdjacentHTML('beforeend','<li><a href="'+file+'.webp">'+file.replaceAll('-',' ')+'</a></li>')
+</script></html>
