@@ -1,5 +1,10 @@
 /// <reference lib="webworker" />
 
+import { CacheableResponsePlugin } from 'workbox-cacheable-response';
+import { ExpirationPlugin } from 'workbox-expiration';
+import { registerRoute } from 'workbox-routing';
+import { CacheFirst } from 'workbox-strategies';
+
 interface PrecacheEntry {
   url: string;
   revision?: string | null;
@@ -9,14 +14,18 @@ declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<PrecacheEntry | string>;
 };
 
-const PRECACHE_NAME = 'locus-precache-v4';
-const RUNTIME_CACHE_NAME = 'locus-runtime-v4';
+const PRECACHE_NAME = 'locus-precache-v5';
+const RUNTIME_ASSETS_CACHE = 'locus-runtime-assets-v5';
+const RUNTIME_MEDIA_CACHE = 'locus-runtime-media-v5';
+const RUNTIME_ICONS_CACHE = 'locus-runtime-icons-v5';
+const RUNTIME_FONTS_CACHE = 'locus-runtime-fonts-v5';
 
-// Vite can include an icon through both includeAssets and the app manifest.
-// Duplicate requests cause Cache.addAll to reject the entire install batch.
+// Deduplicate manifest entries so Cache.add never fails on duplicate icon URLs.
 const PRECACHE_URLS = Array.from(
   new Set(
-    (self.__WB_MANIFEST ?? []).map((entry) => typeof entry === 'string' ? entry : entry.url),
+    (self.__WB_MANIFEST ?? []).map((entry) =>
+      typeof entry === 'string' ? entry : entry.url,
+    ),
   ),
 );
 
@@ -25,7 +34,7 @@ self.addEventListener('install', (event) => {
     caches
       .open(PRECACHE_NAME)
       .then((cache) =>
-        Promise.allSettled(PRECACHE_URLS.map(url=>cache.add(url))),
+        Promise.allSettled(PRECACHE_URLS.map((url) => cache.add(url))),
       )
       .catch(() => {
         // Never fail install if an optional asset fails to precache
@@ -41,18 +50,20 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  const keepCaches = new Set([
+    PRECACHE_NAME,
+    RUNTIME_ASSETS_CACHE,
+    RUNTIME_MEDIA_CACHE,
+    RUNTIME_ICONS_CACHE,
+    RUNTIME_FONTS_CACHE,
+  ]);
   event.waitUntil(
     caches
       .keys()
       .then((keys) =>
         Promise.all(
           keys
-            .filter(
-              (key) =>
-                /^locus-(precache|runtime)-v/.test(key) &&
-                key !== PRECACHE_NAME &&
-                key !== RUNTIME_CACHE_NAME,
-            )
+            .filter((key) => /^locus-/.test(key) && !keepCaches.has(key))
             .map((key) => caches.delete(key)),
         ),
       )
@@ -60,18 +71,94 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Lazy runtime CacheFirst with bounded ExpirationPlugin for theme icons
+registerRoute(
+  ({ url, request }) =>
+    request.method === 'GET' &&
+    url.origin === self.location.origin &&
+    /\/icons\/themes\/.*\.(?:webp|png|svg)$/i.test(url.pathname),
+  new CacheFirst({
+    cacheName: RUNTIME_ICONS_CACHE,
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+      new ExpirationPlugin({
+        maxEntries: 120,
+        maxAgeSeconds: 30 * 24 * 60 * 60,
+        purgeOnQuotaError: true,
+      }),
+    ],
+  }),
+);
+
+// Lazy runtime CacheFirst with bounded ExpirationPlugin for ambient audio & media
+registerRoute(
+  ({ url, request }) =>
+    request.method === 'GET' &&
+    url.origin === self.location.origin &&
+    (/\.(?:wav|mp3|ogg|m4a|webp|png|jpg|jpeg)$/i.test(url.pathname) ||
+      url.pathname.startsWith('/audio/')),
+  new CacheFirst({
+    cacheName: RUNTIME_MEDIA_CACHE,
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+      new ExpirationPlugin({
+        maxEntries: 60,
+        maxAgeSeconds: 30 * 24 * 60 * 60,
+        purgeOnQuotaError: true,
+      }),
+    ],
+  }),
+);
+
+// Lazy runtime CacheFirst with bounded ExpirationPlugin for Google Fonts
+registerRoute(
+  ({ url, request }) =>
+    request.method === 'GET' &&
+    (url.origin === 'https://fonts.googleapis.com' ||
+      url.origin === 'https://fonts.gstatic.com'),
+  new CacheFirst({
+    cacheName: RUNTIME_FONTS_CACHE,
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+      new ExpirationPlugin({
+        maxEntries: 30,
+        maxAgeSeconds: 365 * 24 * 60 * 60,
+        purgeOnQuotaError: true,
+      }),
+    ],
+  }),
+);
+
+// Lazy runtime CacheFirst with bounded ExpirationPlugin for lazy-loaded JS/CSS/WASM chunks
+registerRoute(
+  ({ url, request }) =>
+    request.method === 'GET' &&
+    url.origin === self.location.origin &&
+    url.pathname.startsWith('/assets/'),
+  new CacheFirst({
+    cacheName: RUNTIME_ASSETS_CACHE,
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+      new ExpirationPlugin({
+        maxEntries: 80,
+        maxAgeSeconds: 30 * 24 * 60 * 60,
+        purgeOnQuotaError: true,
+      }),
+    ],
+  }),
+);
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-
-  // Skip API calls and cross-origin streaming media
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/api/') || url.hostname.endsWith('.supabase.co')) {
+    return;
+  }
 
   // Navigation fallback for SPA routes
   if (request.mode === 'navigate') {
-
     event.respondWith(
       fetch(request).catch(async () => {
         const cached = await caches.match('/index.html');
@@ -81,41 +168,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for theme icons & Google Fonts
-  const isCacheFirstAsset =
-    (url.origin === self.location.origin &&
-      /\/(?:vendor-xyflow|ort-wasm)[^/]*\.(?:js|mjs|wasm)$/.test(
-        url.pathname,
-      )) ||
-    /\/icons\/themes\/.*\.webp$/i.test(url.pathname) ||
-    url.origin === 'https://fonts.googleapis.com' ||
-    url.origin === 'https://fonts.gstatic.com';
-
-  if (isCacheFirstAsset) {
-    event.respondWith(
-      caches.open(RUNTIME_CACHE_NAME).then(async (cache) => {
-        const hit = await caches.match(request);
-        if (hit) return hit;
-        const fresh = await fetch(request);
-        if (fresh.ok || fresh.type === 'opaque') {
-          void cache.put(request, fresh.clone());
-        }
-        return fresh;
-      }),
-    );
-    return;
-  }
-
-  // Same-origin precached static assets: cache-first with network fallback
+  // Fallback to precache for same-origin shell assets
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(request).then((cached) => cached ?? fetch(request).then((response) => {
-        if (response.ok && url.pathname.startsWith('/assets/')) {
-          const copy = response.clone();
-          void caches.open(RUNTIME_CACHE_NAME).then(cache => cache.put(request, copy));
-        }
-        return response;
-      })),
+      caches.match(request).then((cached) => cached ?? fetch(request)),
     );
   }
 });

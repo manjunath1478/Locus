@@ -2330,7 +2330,7 @@ export function BatchCodeStudio({
                 aria-label="Code Studio Sidebar"
                 className={cn(
                   'flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-elevated)]',
-                  'w-52 resize-x min-w-40 max-w-[50%] overflow-auto',
+                  'min-w-[210px] w-[230px] max-w-[50%] resize-x overflow-auto',
                 )}
               >
                 {layout.sidebarTab === 'explorer' ? (

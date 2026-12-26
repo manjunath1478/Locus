@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Compass, Flame, MessageSquare, Mic, Palette, Sparkles, X } from 'lucide-react';
+import { Flame, MessageSquare, Mic, Palette, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { LiquidGlassSurface } from '@/components/ui/LiquidGlassSurface';
 import { useRetentionStore } from '@/stores/retentionStore';
@@ -10,7 +10,6 @@ import {
   resolveEvolutionStage,
   useLumiPresenceStore,
 } from '@/stores/useLumiPresenceStore';
-import { LOCUS_SPOTLIGHT_TOUR_EVENT } from '@/components/tour/LocusInteractiveTour';
 import { LumiAvatarStage } from './avatars/LumiAvatarStage';
 
 export interface LumiQuickCardProps {
@@ -31,22 +30,31 @@ export function LumiQuickCard({
   const xpTotal = useRetentionStore((s) => s.xpTotal);
   const currentStreak = useRetentionStore((s) => s.currentStreak);
 
-  const [pos, setPos] = useState({ top: 56, right: 16 });
+  const [pos, setPos] = useState({ top: 56, left: 12, width: 300 });
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
-    const rect = anchorRef.current?.getBoundingClientRect();
-    if (rect) {
+    const updatePosition = () => {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      const cardW = Math.min(300, window.innerWidth - 24);
+      const rawLeft = rect ? rect.right - cardW : window.innerWidth - cardW - 12;
+      const clampedLeft = Math.max(12, Math.min(rawLeft, window.innerWidth - cardW - 12));
       setPos({
-        top: Math.round(rect.bottom + 8),
-        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+        top: rect ? Math.round(rect.bottom + 8) : 56,
+        left: Math.round(clampedLeft),
+        width: cardW,
       });
-    }
+    };
+    updatePosition();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', updatePosition);
+    };
   }, [open, anchorRef, onClose]);
 
   if (typeof document === 'undefined') return null;
@@ -67,8 +75,8 @@ export function LumiQuickCard({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.97 }}
             transition={{ duration: 0.18 }}
-            style={{ top: pos.top, right: pos.right }}
-            className="fixed z-[1050] w-[300px]"
+            style={{ top: pos.top, left: pos.left, width: pos.width }}
+            className="fixed z-[1050] max-w-[calc(100vw-24px)]"
           >
             <LiquidGlassSurface className="rounded-locus-lg p-4 shadow-2xl">
               <div className="flex items-start justify-between gap-2">
@@ -134,22 +142,10 @@ export function LumiQuickCard({
                     onClose();
                     useDeskBotStore.getState().setModalOpen(true);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-locus-sm border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:brightness-105"
+                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-locus-sm border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:brightness-105"
                 >
                   <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Ask Lumi</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="lumi-quick-open-studio"
-                  onClick={() => {
-                    onClose();
-                    onOpenStudio();
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
-                >
-                  <Palette className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-                  <span>Avatar Studio</span>
                 </button>
                 <button
                   type="button"
@@ -166,15 +162,15 @@ export function LumiQuickCard({
                 </button>
                 <button
                   type="button"
-                  data-testid="lumi-quick-open-tour"
+                  data-testid="lumi-quick-open-studio"
                   onClick={() => {
                     onClose();
-                    window.dispatchEvent(new Event(LOCUS_SPOTLIGHT_TOUR_EVENT));
+                    onOpenStudio();
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
                 >
-                  <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Spotlight Tour</span>
+                  <Palette className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span>Avatar Studio</span>
                 </button>
               </div>
               <p className="mt-2.5 flex items-center gap-1 text-[10px] text-[var(--text-muted)]">

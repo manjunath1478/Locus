@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   classifyRouteUniverse,
   computeTransitionTimings,
+  isBatchifyPath,
   LEGACY_UNIVERSE_STORAGE_KEY,
   normalizeUniverseAnimationMode,
   sanitizeStudyVibeRoute,
@@ -18,6 +19,15 @@ import { playThemeSfx } from '@/theme/sfx';
 function readStoredUniverse(): UniverseId {
   if (typeof window === 'undefined') return 'studyvibe';
   try {
+    if (isBatchifyPath(window.location.pathname)) {
+      window.localStorage.setItem(UNIVERSE_STORAGE_KEY, 'batchify');
+      return 'batchify';
+    }
+    const cls = classifyRouteUniverse(window.location.pathname);
+    if (cls === 'studyvibe') {
+      window.localStorage.setItem(UNIVERSE_STORAGE_KEY, 'studyvibe');
+      return 'studyvibe';
+    }
     const raw =
       window.localStorage.getItem(UNIVERSE_STORAGE_KEY) ??
       window.localStorage.getItem(LEGACY_UNIVERSE_STORAGE_KEY);
@@ -71,6 +81,7 @@ interface UniverseStoreState {
   transitionKey: number;
 
   recordStudyVibeRoute: (pathname: string) => void;
+  syncUniverseForPath: (pathname: string) => UniverseId;
   setAnimationMode: (mode: UniverseAnimationMode, userId?: string | null) => void;
   hydrateAnimationModeFromProfile: (style: string | null | undefined) => void;
   previewTransition: (style?: UniverseAnimationMode) => void;
@@ -129,6 +140,27 @@ export const useUniverseStore = create<UniverseStoreState>((set, get) => ({
       }
       set({ lastStudyVibeRoute: safeRoute });
     }
+  },
+
+  syncUniverseForPath: (pathname) => {
+    const state = get();
+    if (state.transitioningTo) return state.activeUniverse;
+    let target: UniverseId | null = null;
+    if (isBatchifyPath(pathname)) {
+      target = 'batchify';
+    } else if (classifyRouteUniverse(pathname) === 'studyvibe') {
+      target = 'studyvibe';
+    }
+    if (!target || target === state.activeUniverse) {
+      return state.activeUniverse;
+    }
+    try {
+      window.localStorage.setItem(UNIVERSE_STORAGE_KEY, target);
+    } catch {
+      // ignore quota errors
+    }
+    set({ activeUniverse: target });
+    return target;
   },
 
   setAnimationMode: (mode, userId) => {

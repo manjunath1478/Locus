@@ -3,6 +3,7 @@ import { CloneStudy } from '@/components/power/StudyShare';
 import {CelebrationEngine} from '@/components/celebrations/CelebrationEngine'
 import {PowerLayer} from '@/components/power/PowerLayer'
 import { lazy, Suspense, type ReactNode } from 'react';
+import { SectionErrorBoundary } from '@/components/ui/SectionErrorBoundary';
 import {
   createRootRoute,
   createRoute,
@@ -39,19 +40,21 @@ const LazyDeskDisplayPage = lazy(() => import('@/pages/DeskDisplay'));
 
 function RouteSuspense({ children }: { children: ReactNode }) {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-[50dvh] w-full items-center justify-center text-sm text-[var(--text-muted)]">
-          <Loader2
-            className="mr-2.5 h-4 w-4 animate-spin text-[var(--accent-primary)]"
-            aria-hidden="true"
-          />
-          <span>Loading module...</span>
-        </div>
-      }
-    >
-      {children}
-    </Suspense>
+    <SectionErrorBoundary>
+      <Suspense
+        fallback={
+          <div className="flex min-h-[50dvh] w-full items-center justify-center text-sm text-[var(--text-muted)]">
+            <Loader2
+              className="mr-2.5 h-4 w-4 animate-spin text-[var(--accent-primary)]"
+              aria-hidden="true"
+            />
+            <span>Loading module...</span>
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
+    </SectionErrorBoundary>
   );
 }
 

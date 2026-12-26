@@ -182,7 +182,7 @@ export function SplitFlapBoardFace({
       >
         <div
           data-testid="splitflap-grid"
-          className="mx-auto grid min-w-[540px] gap-1.5 sm:gap-2"
+          className="mx-auto grid w-full max-w-[540px] gap-1.5 sm:gap-2"
         >
           {grid.map((row, rIdx) => (
             <div

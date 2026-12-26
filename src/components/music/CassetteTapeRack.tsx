@@ -329,7 +329,7 @@ export function CassetteTapeRack({
                       setRenameValue(pl.name);
                       setConfirmDeleteId(null);
                     }}
-                    className="flex h-6 w-6 items-center justify-center rounded-locus-xs text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100 hover:bg-black/15 hover:text-[var(--text-primary)]"
+                    className="flex h-6 w-6 items-center justify-center rounded-locus-xs text-[var(--text-muted)] opacity-100 sm:opacity-0 transition sm:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/15 hover:text-[var(--text-primary)]"
                   >
                     <Pencil className="h-3 w-3" aria-hidden="true" />
                   </button>
@@ -341,7 +341,7 @@ export function CassetteTapeRack({
                         e.stopPropagation();
                         setConfirmDeleteId(pl.id);
                       }}
-                      className="flex h-6 w-6 items-center justify-center rounded-locus-xs text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100 hover:bg-rose-500/20 hover:text-rose-500"
+                      className="flex h-6 w-6 items-center justify-center rounded-locus-xs text-[var(--text-muted)] opacity-100 sm:opacity-0 transition sm:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/20 hover:text-rose-500"
                     >
                       <Trash2 className="h-3 w-3" aria-hidden="true" />
                     </button>

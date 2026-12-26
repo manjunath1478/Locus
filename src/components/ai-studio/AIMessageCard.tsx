@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
   Copy,
+  CornerDownRight,
   FileText,
   GitBranch,
   Layers,
@@ -94,6 +96,7 @@ export function AIMessageCard({
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [retryModelOpen, setRetryModelOpen] = useState(false);
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
 
   const detectedArtifact =
     role === 'assistant' && !isStreaming ? extractMessageArtifact(content) : null;
@@ -238,7 +241,7 @@ export function AIMessageCard({
                     setEditing(true);
                   }}
                   aria-label="Edit and resend"
-                  className="inline-flex items-center gap-1 rounded-locus-sm px-2 py-1 text-[11px] text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus:opacity-100"
+                  className="inline-flex items-center gap-1 rounded-locus-sm px-2 py-1 text-[11px] text-[var(--text-muted)] opacity-100 sm:opacity-0 transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] sm:group-hover:opacity-100 focus-visible:opacity-100 focus:opacity-100"
                 >
                   <Pencil size={12} />
                   Edit
@@ -270,6 +273,7 @@ export function AIMessageCard({
             content={content}
             isStreaming={isStreaming}
             onSendToLocus={(target, blockContent) => onSendToLocus?.(target, blockContent)}
+            onExplainNode={onSelectFollowUp}
           />
         </div>
       ) : isStreaming && !isThinking ? (
@@ -319,21 +323,22 @@ export function AIMessageCard({
         </span>
       )}
 
-      {/* Clean Per-Message Inline Action Bar */}
+      {/* Clean Gemini-Style Subtle Single-Row Action Bar */}
       {!isStreaming && content && (
         <div
           data-testid="ai-message-actions"
-          className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]"
+          className="mt-2.5 flex flex-wrap items-center gap-1 text-[11.5px] text-[var(--text-muted)]"
         >
           {branchStepper}
 
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-1 font-medium transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+            title="Copy response"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 font-medium transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
           >
-            {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+            <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
           </button>
 
           {onRegenerate && (
@@ -341,17 +346,21 @@ export function AIMessageCard({
               <button
                 type="button"
                 onClick={() => onRegenerate()}
-                className="inline-flex items-center gap-1 rounded-l-full border border-[var(--border-subtle)] px-2.5 py-1 font-medium transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                title="Regenerate response"
+                className="inline-flex h-7 items-center gap-1 rounded-l-full px-2 font-medium transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
               >
-                <RotateCcw size={12} />
-                <span>Regenerate</span>
+                <RotateCcw size={13} />
+                <span className="hidden sm:inline">Retry</span>
               </button>
               <button
                 type="button"
                 aria-label="Switch model and retry"
                 title="Switch model & retry"
-                onClick={() => setRetryModelOpen((p) => !p)}
-                className="inline-flex items-center rounded-r-full border border-l-0 border-[var(--border-subtle)] px-1.5 py-1 transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                onClick={() => {
+                  setSaveMenuOpen(false);
+                  setRetryModelOpen((p) => !p);
+                }}
+                className="inline-flex h-7 items-center rounded-r-full px-1 transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
               >
                 <ChevronDown size={11} />
               </button>
@@ -379,92 +388,130 @@ export function AIMessageCard({
             </div>
           )}
 
+          <button
+            type="button"
+            onClick={handleToggleListen}
+            title={speaking ? 'Stop reading aloud' : 'Listen to response'}
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 font-medium transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+          >
+            {speaking ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            <span className="hidden sm:inline">{speaking ? 'Stop' : 'Listen'}</span>
+          </button>
+
           {onOpenInCanvas && (
             <button
               type="button"
               data-testid="ai-open-canvas-btn"
               onClick={() => onOpenInCanvas(deriveCanvasTitle(content), content)}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 px-2.5 py-1 font-medium transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] dark:border-white/[0.08] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+              title="Open in Canvas"
+              className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 font-medium transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--accent-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
             >
-              <PanelRightOpen size={12} />
-              <span>Open in Canvas</span>
+              <PanelRightOpen size={13} />
+              <span className="hidden sm:inline">Canvas</span>
             </button>
           )}
 
           {onSendToLocus && (
-            <>
+            <div className="relative inline-flex items-center">
               <button
                 type="button"
+                data-testid="ai-save-studyvibe-btn"
+                aria-expanded={saveMenuOpen}
                 disabled={savingToLocus}
-                onClick={() => onSendToLocus('Notes')}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 px-2.5 py-1 font-medium transition hover:border-slate-300 hover:text-[var(--text-primary)] disabled:opacity-45 dark:border-white/[0.08] dark:hover:border-white/20 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                onClick={() => {
+                  setRetryModelOpen(false);
+                  setSaveMenuOpen((p) => !p);
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2 font-medium transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] disabled:opacity-45 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
               >
-                <BookOpen size={12} />
-                <span>Save to Library</span>
+                <BookmarkPlus size={13} />
+                <span>{savingToLocus ? 'Saving…' : 'Save'}</span>
+                <ChevronDown size={11} className="opacity-70" />
               </button>
-
-              <button
-                type="button"
-                disabled={savingToLocus}
-                onClick={() => onSendToLocus('Flashcards')}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 px-2.5 py-1 font-medium transition hover:border-slate-300 hover:text-[var(--text-primary)] disabled:opacity-45 dark:border-white/[0.08] dark:hover:border-white/20 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
-              >
-                <Layers size={12} />
-                <span>Make Flashcards</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={savingToLocus}
-                onClick={() => onSendToLocus('Task')}
-                className="inline-flex items-center gap-1 rounded-locus-sm border border-slate-200/80 px-2.5 py-1 font-medium transition hover:border-slate-300 hover:text-[var(--text-primary)] disabled:opacity-45 dark:border-white/[0.08] dark:hover:border-white/20 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
-              >
-                <ListChecks size={12} />
-                <span>Add to Tasks</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={savingToLocus}
-                onClick={() => onSendToLocus('Revision')}
-                className="inline-flex items-center gap-1 rounded-locus-sm border border-slate-200/80 px-2.5 py-1 font-medium transition hover:border-slate-300 hover:text-[var(--text-primary)] disabled:opacity-45 dark:border-white/[0.08] dark:hover:border-white/20 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
-              >
-                <Target size={12} />
-                <span>Save to Revision</span>
-              </button>
-            </>
+              {saveMenuOpen && (
+                <div
+                  data-testid="ai-save-studyvibe-menu"
+                  className="liquid-glass absolute bottom-full right-0 sm:left-0 z-30 mb-1.5 w-48 rounded-locus-md p-1.5 shadow-xl"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onSendToLocus('Notes');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-locus-sm px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-pill-track)]"
+                  >
+                    <BookOpen size={13} className="text-[var(--text-muted)]" />
+                    <span>Save to Library</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onSendToLocus('Flashcards');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-locus-sm px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-pill-track)]"
+                  >
+                    <Layers size={13} className="text-[var(--text-muted)]" />
+                    <span>Make Flashcards</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onSendToLocus('Task');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-locus-sm px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-pill-track)]"
+                  >
+                    <ListChecks size={13} className="text-[var(--text-muted)]" />
+                    <span>Add to Tasks</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveMenuOpen(false);
+                      onSendToLocus('Revision');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-locus-sm px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-pill-track)]"
+                  >
+                    <Target size={13} className="text-[var(--text-muted)]" />
+                    <span>Save to Revision</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
-
-          <button
-            type="button"
-            onClick={handleToggleListen}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 px-2.5 py-1 font-medium transition hover:border-slate-300 hover:text-[var(--text-primary)] dark:border-white/[0.08] dark:hover:border-white/20 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
-          >
-            {speaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
-            <span>{speaking ? 'Stop' : 'Listen'}</span>
-          </button>
         </div>
       )}
 
-      {isLatestAssistant && !isStreaming && followUpChips.length > 0 && onSelectFollowUp && (
-        <motion.div
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mt-3 flex flex-wrap gap-1.5"
-        >
-          {followUpChips.slice(0, 3).map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => onSelectFollowUp(chip)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-[#F5F5F7] px-3 py-1 text-xs text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)] dark:border-white/[0.08] dark:bg-[#141519] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
-            >
-              <Sparkles size={11} className="text-[var(--accent-primary)]" />
-              {chip}
-            </button>
-          ))}
-        </motion.div>
-      )}
+      {/* Gemini-Style Subtle Understated Follow-Up Prompts (Max 2, only on substantive replies) */}
+      {isLatestAssistant &&
+        !isStreaming &&
+        content.trim().length >= 180 &&
+        followUpChips.length > 0 &&
+        onSelectFollowUp && (
+          <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            data-testid="ai-followup-suggestions"
+            className="mt-3 flex flex-col items-start gap-1 border-t border-[var(--border-subtle)]/60 pt-2.5"
+          >
+            {followUpChips.slice(0, 2).map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => onSelectFollowUp(chip)}
+                className="group inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[12px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+              >
+                <CornerDownRight
+                  size={12}
+                  className="shrink-0 text-[var(--text-muted)] transition group-hover:text-[var(--accent-primary)]"
+                />
+                <span className="truncate">{chip}</span>
+              </button>
+            ))}
+          </motion.div>
+        )}
     </motion.article>
   );
 }

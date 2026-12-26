@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
 import { CheckCircle2, Eye, RotateCcw, X } from 'lucide-react';
-import { LumiAvatar } from '@/components/lumi/LumiAvatar';
+import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import { highlightLumiTarget } from '@/lib/lumi/lumiDomBridge';
 import { prepareRoute } from '@/lib/lumi/navigation';
 import { getAuraMeta, useLumiPreferencesStore } from '@/stores/lumiPreferencesStore';
@@ -123,7 +123,7 @@ export function LumiActionToastViewport() {
           boxShadow: `0 12px 32px -8px ${auraMeta.glow}`,
         }}
       >
-        <LumiAvatar size={24} pose="acting" />
+        <LumiAvatarStage size="hud" interactive={false} eventOverride="ai_speaking" className="!h-6 !w-6 shrink-0" />
         <CheckCircle2
           className="h-3.5 w-3.5 shrink-0 text-emerald-500"
           aria-hidden="true"

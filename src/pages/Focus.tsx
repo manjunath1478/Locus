@@ -1,6 +1,7 @@
 import {AmbientPill} from '@/components/power/PowerLayer'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { recordStudyEvent } from '@/lib/ecosystem/bridge';
 import {
   Check,
   CheckCircle2,
@@ -77,8 +78,15 @@ function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - progress);
 
+  const statusText = isRunning
+    ? 'Running'
+    : (!isStopwatch && timeLeftSec > 0 && timeLeftSec < meta.durationSec) ||
+        (isStopwatch && timeLeftSec > 0)
+      ? 'Paused'
+      : 'Ready';
+
   return (
-    <div className="focus-clock relative mx-auto flex flex-col items-center justify-center p-2">
+    <div className="focus-clock relative mx-auto flex h-[272px] w-[272px] flex-col items-center justify-center p-7 sm:h-[288px] sm:w-[288px]">
       <svg
         viewBox="-14 -14 308 308"
         aria-hidden="true"
@@ -110,23 +118,25 @@ function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
         />
       </svg>
 
-      <div className="relative z-10 flex flex-col items-center text-center">
-        <div className="mb-1 flex items-center justify-center">
-          <FocusLivingArtifactVisual
-            artifact={artifact}
-            progress={progress}
-            elapsedMinutes={elapsedMinutes}
-            isRunning={isRunning}
-          />
+      <div className="relative z-10 flex flex-col items-center justify-center gap-1.5 text-center">
+        <div className="flex h-14 items-center justify-center overflow-hidden">
+          <div className="scale-90">
+            <FocusLivingArtifactVisual
+              artifact={artifact}
+              progress={progress}
+              elapsedMinutes={elapsedMinutes}
+              isRunning={isRunning}
+            />
+          </div>
         </div>
-        <div className="text-[11px] font-medium text-[var(--text-muted)]">
+        <div className="text-xs font-medium text-[var(--text-muted)]">
           {meta.label} · {isStopwatch ? 'Flowtime (Count Up)' : formatSmartDuration(meta.durationMins)}
         </div>
         <div
           data-testid="focus-chronometer-display"
           className={cn(
-            'font-mono mt-0.5 font-medium tracking-tight tabular-nums text-[var(--text-primary)]',
-            timeLeftSec >= 3600 ? 'text-3xl sm:text-4xl' : 'text-4xl sm:text-5xl',
+            'font-mono text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--text-primary)]',
+            timeLeftSec >= 3600 && 'text-3xl',
           )}
         >
           <motion.span
@@ -141,8 +151,11 @@ function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
             {formatClockTime(timeLeftSec)}
           </motion.span>
         </div>
-        <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-          {isRunning ? 'In session' : 'Ready'}
+        <div
+          data-testid="focus-status-label"
+          className="font-mono text-xs font-medium tabular-nums text-[var(--text-muted)]"
+        >
+          {statusText}
         </div>
       </div>
     </div>
@@ -196,6 +209,7 @@ export default function FocusPage() {
   const [receipt, setReceipt] = useState<FocusReceiptData | null>(null);
   const [plannedSubject, setPlannedSubject] = useState<string | null>(null);
   const [ignitionActive, setIgnitionActive] = useState(false);
+  const [pendingSwitchMode, setPendingSwitchMode] = useState<PomodoroModeId | null>(null);
   const leftTabAtRef = useRef<number | null>(null);
   const [customDraft, setCustomDraft] = useState<string>(
     String(customDurationMins),
@@ -303,7 +317,23 @@ export default function FocusPage() {
   );
 
   const handleModeSwitch = (nextMode: PomodoroModeId) => {
+    if (isRunning && nextMode !== mode) {
+      setPendingSwitchMode(nextMode);
+      playThemeSfx(effectiveTheme, 'tap', sfxOn);
+      return;
+    }
+    setPendingSwitchMode(null);
     setMode(nextMode);
+    playThemeSfx(effectiveTheme, 'tap', sfxOn);
+  };
+
+  const confirmPendingModeSwitch = () => {
+    if (!pendingSwitchMode) return;
+    const targetMode = pendingSwitchMode;
+    setPendingSwitchMode(null);
+    setMode(targetMode);
+    reset();
+    usePomodoroStore.getState().start();
     playThemeSfx(effectiveTheme, 'tap', sfxOn);
   };
 
@@ -487,6 +517,34 @@ export default function FocusPage() {
           </div>
         ) : null}
 
+        {/* Running Preset Switch Confirmation Banner */}
+        {pendingSwitchMode && isRunning ? (
+          <div
+            role="status"
+            data-testid="focus-switch-confirm-banner"
+            onClick={(e) => e.stopPropagation()}
+            className="mb-2 flex flex-wrap items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/12 px-3.5 py-1.5 text-xs text-[var(--text-primary)] shadow-md"
+          >
+            <span>Timer is running — pause or switch now?</span>
+            <button
+              type="button"
+              data-testid="focus-confirm-switch-btn"
+              onClick={confirmPendingModeSwitch}
+              className="rounded-full bg-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-contrast)] transition hover:opacity-90"
+            >
+              Switch
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingSwitchMode(null)}
+              className="ml-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              aria-label="Cancel mode switch"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
         {/* Mode Switcher (fades while running; wraps cleanly on narrow mobile) */}
         <div
           onClick={(e) => e.stopPropagation()}
@@ -636,7 +694,13 @@ export default function FocusPage() {
                         : getEffectiveModeMeta(mode, customDurationMins).label,
                   completedAtIso: new Date().toISOString(),
                 });
-                useLumiPresenceStore.getState().emitLumiEvent('crown_salute', 2000);
+                void recordStudyEvent({
+                  type: 'focus_sprint',
+                  xp: Math.max(15, outcome.durationMins * 2),
+                  minutes: Math.max(1, outcome.durationMins),
+                  entityId: spotlightTask?.id || mode,
+                  title: plannedSubject || spotlightTask?.title || workspaceName,
+                });
               }}
               aria-label="Complete session"
               title="Complete session"

@@ -8,6 +8,7 @@ import {
   TopHudControlCenter,
   TopHudLiveClock,
   TopHudStreakRing,
+  TopHudSyncPill,
   TopHudUserMenu,
 } from '@/components/layout/TopHudPopovers';
 import { LocusBrandMark } from '@/components/ui/LocusBrandMark';
@@ -275,7 +276,8 @@ export function TopHud({
               <TopHudLiveClock popoverAlign="right" />
             </div>
 
-            {/* 3. Control Center */}
+            {/* 3. Control Center & Sync Status Pill */}
+            <TopHudSyncPill />
             <TopHudControlCenter />
 
             {/* 4. Standalone Streak Pill */}

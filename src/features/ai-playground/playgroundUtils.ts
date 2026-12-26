@@ -30,6 +30,9 @@ export function createStoppedMessage(input: StoppedMessageInput): PlaygroundMess
 
 export function classifyVisualBlock(language: string | undefined, content: string) {
   const kind = (language ?? '').toLowerCase();
+  if (kind === 'locus-graph') return 'locus-graph' as const;
+  if (kind === 'locus-chart') return 'locus-chart' as const;
+  if (kind === 'locus-interactive') return 'locus-interactive' as const;
   if (kind === 'mermaid') return 'mermaid' as const;
   if (kind === 'svg' || (kind === 'html' && /<svg\b/i.test(content))) return 'svg' as const;
   return null;

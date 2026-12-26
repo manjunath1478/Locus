@@ -294,7 +294,9 @@ test('storage quota formatting and managed AI gateway contract checks', () => {
   assert.equal(quota.limitMb, 1024);
   assert.equal(quota.percent, 12.5);
 
-  const edgeSrc = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/ai-gateway/index.ts'), 'utf8');
+  const edgeSrc =
+    fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/ai-gateway/index.ts'), 'utf8') +
+    fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/_shared/cors.ts'), 'utf8');
   assert.match(edgeSrc, /auth\.getUser/);
   assert.match(edgeSrc, /body\.stream === true/);
   assert.match(edgeSrc, /text\/event-stream/);

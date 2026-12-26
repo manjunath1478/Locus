@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { cacheBlob } from '@/lib/dexie';
 import { toLocalIsoDate } from '@/lib/habitUtils';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 
 const STORAGE_KEY = 'locus:retention_v1';
 const BLOB_STORAGE_PATH = 'locus:retention_v1';
@@ -245,7 +246,7 @@ function readStoredState(): PersistedRetentionState {
     return createInitialPersistedState(todayIso);
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = debouncedStorage.getItem(STORAGE_KEY) as string | null;
     if (!raw) return createInitialPersistedState(todayIso);
     const parsed = JSON.parse(raw) as Partial<PersistedRetentionState>;
     const merged: PersistedRetentionState = {
@@ -267,16 +268,13 @@ function readStoredState(): PersistedRetentionState {
 }
 
 function persistRetentionState(state: PersistedRetentionState): void {
+  const serialized = JSON.stringify(state);
   if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors cleanly
-    }
+    debouncedStorage.setItem(STORAGE_KEY, serialized);
   }
   void cacheBlob(
     BLOB_STORAGE_PATH,
-    new Blob([JSON.stringify(state)], { type: 'application/json' }),
+    new Blob([serialized], { type: 'application/json' }),
     'application/json',
   ).catch(() => undefined);
 }

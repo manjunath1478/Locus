@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { cacheBlob } from '@/lib/dexie';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 
 export type CaptionLanguagePref = 'auto' | 'en' | 'hi' | 'kn';
 
@@ -47,32 +48,7 @@ function mirrorSettingsToDexie(values: PlayerSettingsValues) {
 }
 
 function getSafeStorage() {
-  return createJSONStorage<PlayerSettingsValues>(() => ({
-    getItem: (name) => {
-      if (typeof window === 'undefined') return null;
-      try {
-        return window.localStorage.getItem(name);
-      } catch {
-        return null;
-      }
-    },
-    setItem: (name, value) => {
-      if (typeof window === 'undefined') return;
-      try {
-        window.localStorage.setItem(name, value);
-      } catch {
-        // ignore storage quota errors
-      }
-    },
-    removeItem: (name) => {
-      if (typeof window === 'undefined') return;
-      try {
-        window.localStorage.removeItem(name);
-      } catch {
-        // ignore
-      }
-    },
-  }));
+  return createJSONStorage<PlayerSettingsValues>(() => debouncedStorage);
 }
 
 export const usePlayerSettingsStore = create<PlayerSettingsState>()(

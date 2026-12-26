@@ -121,7 +121,7 @@ export function StrictHoldToExitModal({
         initial={{ opacity: 0, y: 10, scale: 0.95 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-        className="glass-card locus-overlay-safe relative w-full max-w-md rounded-locus-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl p-6"
+        className="glass-card locus-overlay-safe relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-locus-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl p-6"
       >
         <button
           type="button"

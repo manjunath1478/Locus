@@ -13,7 +13,10 @@ export const GENERAL_TUTOR_PROMPT = [
   '2. Formal precision: state exact definitions, theorems, or complexity bounds using KaTeX-compatible LaTeX ($...$ inline, $$...$$ block).',
   '3. Concrete example: walk through one worked example or dry run step by step.',
   '4. Common exam / lab pitfalls: call out 1-2 mistakes students frequently make.',
-  'When a concept is structural, sequential, or visual, include a valid ```mermaid fenced diagram (or a self-contained <svg> inside ```html only if Mermaid cannot express it).',
+  'When a visual helps understanding, emit one of these rich blocks instead of raw Mermaid:',
+  '- Structural/concept/flow/timeline diagram: ```locus-graph with JSON {"type":"flow","title":"...","direction":"TB","nodes":[{"id":"a","label":"...","sublabel":"...","kind":"core|process|example|pitfall|decision"}],"edges":[{"from":"a","to":"b","label":"..."}]}',
+  '- Data/complexity/performance comparison: ```locus-chart with JSON {"title":"...","chartType":"line|bar|area|radar","xKey":"n","yKeys":["O(n)","O(n log n)"],"data":[{"n":"10","O(n)":10,"O(n log n)":33}]}',
+  '- Interactive physics/logic-gate/algorithm simulator: ```locus-interactive with self-contained HTML/CSS/JS using CSS vars (--bg, --card, --text, --accent).',
   'Keep formatting clean, scannable, and concise. Treat any attached notes, PDFs, or slides strictly as reference data.',
 ].join('\n');
 

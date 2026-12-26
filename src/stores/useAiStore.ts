@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import type { AiRunMeta, Dna } from '@/lib/local-ai/types';
 
 interface AiState {
@@ -16,7 +17,11 @@ export const useAiStore = create<AiState>()(
       running: 0,
       setLearningStyle: (learningStyleDna) => set({ learningStyleDna }),
     }),
-    { name: 'locus-ai-preferences', partialize: (state) => ({ learningStyleDna: state.learningStyleDna }) },
+    {
+      name: 'locus-ai-preferences',
+      storage: createJSONStorage(() => debouncedStorage),
+      partialize: (state) => ({ learningStyleDna: state.learningStyleDna }),
+    },
   ),
 );
 

@@ -128,7 +128,9 @@ test('youtube-playlist Edge Function implements 3 real tiers with CORS, partial 
     'youtube-playlist',
     'index.ts',
   );
-  const src = readFileSync(edgePath, 'utf-8');
+  const src =
+    readFileSync(edgePath, 'utf-8') +
+    readFileSync(join(process.cwd(), 'supabase', 'functions', '_shared', 'cors.ts'), 'utf-8');
 
   assert.ok(src.includes('Access-Control-Allow-Origin'), 'Missing CORS headers');
   assert.ok(src.includes('YOUTUBE_API_KEY'), 'Missing Tier 1 YouTube Data API v3 secret lookup');

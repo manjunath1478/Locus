@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Mic, MicOff, PhoneOff } from 'lucide-react';
 import { cancelVoice, listen, sentences, speak } from '@/lib/lumi/voiceEngine';
-import { LumiAvatar, type Pose } from './LumiAvatar';
+import { type Pose } from './LumiAvatar';
+import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
+import type { LumiEventType } from '@/stores/useLumiPresenceStore';
 import { Bars } from '../ai/VoiceDictationButton';
 export function LumiVoiceOverlay({
   close,
@@ -136,7 +138,19 @@ export function LumiVoiceOverlay({
           onClick={() => restart.current()}
           className="rounded-full"
         >
-          <LumiAvatar pose={pose} size={106} level={level} />
+          <LumiAvatarStage
+            size="lg"
+            interactive={false}
+            eventOverride={
+              (pose === 'speaking'
+                ? 'ai_speaking'
+                : pose === 'thinking' || pose === 'acting'
+                  ? 'ai_thinking'
+                  : pose === 'listening'
+                    ? 'tap_happy'
+                    : 'idle') as LumiEventType
+            }
+          />
         </button>
         <div className="text-indigo-500">
           <Bars level={level} />

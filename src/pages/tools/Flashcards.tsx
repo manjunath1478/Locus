@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/ConfirmDeleteDialog';
 import type { SmartImportCommitPayload } from '@/components/ui/SmartAiImportModal';
 import { sanitizeFlashcardRecord } from '@/lib/ai/saveToLocusTools';
+import { recordStudyEvent } from '@/lib/ecosystem/bridge';
 import { isItemVisibleInUniverse, type UniverseScope } from '@/features/universe/universeUtils';
 import { useToolCollections } from '@/hooks/useToolCollections';
 import {
@@ -251,6 +252,14 @@ export default function FlashcardsTool() {
     const next = cards.map((c) => (c.id === activeCard.id ? { ...c, confidence: rating } : c));
     persist(next);
     useRetentionStore.getState().recordStudyActivity({ kind: 'flashcard', amount: 1 });
+    void recordStudyEvent({
+      type: 'flashcard_review',
+      xp: 0,
+      minutes: 0,
+      entityId: activeCard.id,
+      title: activeCard.front.slice(0, 48),
+      pulseOnly: true,
+    });
     setReviewedCount((n) => n + 1);
 
     if (rating === 'good' || rating === 'easy') {

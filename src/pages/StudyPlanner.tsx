@@ -1396,7 +1396,7 @@ export function StudyPlannerPage() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 4 }}
               onClick={(e) => e.stopPropagation()}
-              className="locus-overlay-safe w-full max-w-md rounded-locus-lg p-6"
+              className="locus-overlay-safe max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-locus-lg p-6"
             >
               <div className="flex items-start gap-3.5">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-locus-md border border-amber-500/35 bg-amber-500/12 text-amber-600 [[data-mode=extra-dark]_&]:text-amber-300">

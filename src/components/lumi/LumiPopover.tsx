@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { StreamingMarkdown } from '@/components/ai/chat/StreamingMessage';
 import { pushLumiActionToast } from '@/components/lumi/LumiActionToast';
-import { LumiAvatar, type Pose } from '@/components/lumi/LumiAvatar';
+import { type Pose } from '@/components/lumi/LumiAvatar';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import { useLumiPresenceStore } from '@/stores/useLumiPresenceStore';
 import { LumiCustomizerDrawer } from '@/components/lumi/LumiCustomizerDrawer';
@@ -468,10 +468,11 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
         if (controller.signal.aborted) return;
         setStreamPreview('');
 
+        const replyText = tier2.reply?.trim() || 'Got it — ready for your next question.';
         const assistantTurn: ChatTurn = {
           id: assistantId,
           role: 'assistant',
-          content: tier2.reply || 'Working on that.',
+          content: replyText,
         };
         setTurns((prev) => [...prev, assistantTurn]);
 
@@ -494,14 +495,14 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
 
         if (queued) {
           feed(
-            tier2.reply.startsWith(visibleSoFar) ? tier2.reply.slice(visibleSoFar.length) : '',
+            replyText.startsWith(visibleSoFar) ? replyText.slice(visibleSoFar.length) : '',
             true,
           );
           await queue;
           if (!controller.signal.aborted) setRuntimeState('ready');
           return;
         }
-        speakResponse(tier2.reply, tier2.ttsText, tier2.spokenFallback, Boolean(opts.fromVoice));
+        speakResponse(replyText, tier2.ttsText, tier2.spokenFallback, Boolean(opts.fromVoice));
         setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : 'ready'));
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -683,7 +684,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
       aria-label={`${displayName} Co-Pilot`}
       data-testid="lumi-popover"
       data-mode-name={mode}
-      className="fixed z-[10001] flex w-[min(410px,calc(100vw-20px))] flex-col gap-2.5 overflow-hidden rounded-locus-lg p-3.5 text-[13px] text-[var(--text-primary)]"
+      className="fixed z-[10001] flex max-h-[calc(100dvh-24px)] w-[min(410px,calc(100vw-20px))] flex-col gap-2.5 overflow-hidden rounded-locus-lg p-3.5 text-[13px] text-[var(--text-primary)]"
       style={{
         boxShadow: `0 24px 60px -12px rgba(0,0,0,0.45), 0 0 0 1px ${auraMeta.soft}`,
       }}
@@ -705,13 +706,13 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate font-display text-sm font-semibold text-[var(--text-primary)]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap font-display text-sm font-semibold text-[var(--text-primary)]">
               {displayName}
             </span>
             <span
               data-testid="lumi-state-badge"
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
               style={{
                 backgroundColor:
                   runtimeState === 'offline' ? 'rgba(245, 158, 11, 0.16)' : auraMeta.soft,
@@ -762,8 +763,14 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
             type="button"
             data-testid="lumi-customize-btn"
             aria-pressed={viewMode === 'customizer'}
-            disabled={liveVoiceCall}
-            onClick={() => setViewMode((m) => (m === 'customizer' ? 'chat' : 'customizer'))}
+            onClick={() => {
+              if (liveVoiceCall) {
+                stopAllAudioAndListening();
+                setLiveVoiceCall(false);
+                setRuntimeState('ready');
+              }
+              setViewMode((m) => (m === 'customizer' ? 'chat' : 'customizer'));
+            }}
             title="Settings"
             className={cn(
               'inline-flex h-7 w-7 items-center justify-center rounded-full border transition outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]',
@@ -857,7 +864,10 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           engine={engine}
           caption={streamPreview || latestAssistant?.content || ''}
           send={(value) => void sendRef.current(value, { fromVoice: true })}
-          interrupt={startLiveVoiceCall}
+          interrupt={() => {
+            stopAllAudioAndListening();
+            setRuntimeState('listening');
+          }}
           listen={() => setRuntimeState('listening')}
           end={() => {
             stopAllAudioAndListening();
@@ -886,7 +896,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           />
           {mode === 'Co-Pilot' && turns.length === 0 && (
             <div className="flex h-full min-h-[190px] flex-col items-center justify-center gap-2.5 text-center">
-              <LumiAvatar size={76} pose="idle" />
+              <LumiAvatarStage size="md" interactive={false} />
               <div>
                 <p className="font-display text-sm font-semibold text-[var(--text-primary)]">
                   What are we tackling right now?

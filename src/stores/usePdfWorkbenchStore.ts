@@ -8,6 +8,7 @@ import {
   type PdfViewLayout,
   type PdfWidthPreset,
 } from '@/lib/pdfUtils';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 
 const BOOKMARKS_STORAGE_KEY = 'locus_pdf_bookmarks_v1';
@@ -40,7 +41,7 @@ function loadBookmarks(): Record<string, number[]> {
   if (typeof window === 'undefined') return {};
   try {
     return safeJsonParse<Record<string, number[]>>(
-      window.localStorage.getItem(BOOKMARKS_STORAGE_KEY),
+      debouncedStorage.getItem(BOOKMARKS_STORAGE_KEY) as string | null,
       {},
     );
   } catch {
@@ -50,18 +51,14 @@ function loadBookmarks(): Record<string, number[]> {
 
 function saveBookmarks(data: Record<string, number[]>): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore quota errors
-  }
+  debouncedStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(data));
 }
 
 function loadCompanionNotes(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   try {
     return safeJsonParse<Record<string, string>>(
-      window.localStorage.getItem(COMPANION_NOTES_STORAGE_KEY),
+      debouncedStorage.getItem(COMPANION_NOTES_STORAGE_KEY) as string | null,
       {},
     );
   } catch {
@@ -71,11 +68,7 @@ function loadCompanionNotes(): Record<string, string> {
 
 function saveCompanionNotes(data: Record<string, string>): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(COMPANION_NOTES_STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore quota errors
-  }
+  debouncedStorage.setItem(COMPANION_NOTES_STORAGE_KEY, JSON.stringify(data));
 }
 
 export type ReadingFilter='original'|'sepia'|'smart-oled'

@@ -11,6 +11,10 @@
  * Returns { reply: string, model: string }
  */
 
+import { requireAuthenticatedUser } from '../_shared/auth.ts';
+import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { checkRateLimit } from '../_shared/rateLimit.ts';
+
 declare const Deno: {
   env: { get(key: string): string | undefined };
   serve(handler: (req: Request) => Response | Promise<Response>): void;
@@ -29,18 +33,6 @@ interface GeminiChatRequestBody {
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
-
-function buildCorsHeaders(req: Request): Record<string, string> {
-  const configuredOrigin = Deno.env.get('ALLOWED_ORIGIN');
-  const origin = configuredOrigin || req.headers.get('origin') || '*';
-  return {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Headers':
-      'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Content-Type': 'application/json; charset=utf-8',
-  };
-}
 
 function buildSystemInstruction(
   workspaceName?: string,
@@ -64,16 +56,37 @@ function buildSystemInstruction(
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const corsHeaders = buildCorsHeaders(req);
-
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders });
+    return handleCorsPreflight(req);
   }
+
+  const corsHeaders = buildCorsHeaders(req, {
+    'Content-Type': 'application/json; charset=utf-8',
+  });
 
   if (req.method !== 'POST') {
     return new Response(
       JSON.stringify({ error: 'Method not allowed. Use POST.' }),
       { status: 405, headers: corsHeaders },
+    );
+  }
+
+  const auth = await requireAuthenticatedUser(req, corsHeaders);
+  if (auth.response) {
+    return auth.response;
+  }
+
+  const rl = checkRateLimit(`gemini:${auth.userId}`, 30, 60_000);
+  if (!rl.allowed) {
+    return new Response(
+      JSON.stringify({ error: 'Too many requests. Please wait a moment.' }),
+      {
+        status: 429,
+        headers: {
+          ...corsHeaders,
+          'Retry-After': String(rl.retryAfterSec),
+        },
+      },
     );
   }
 

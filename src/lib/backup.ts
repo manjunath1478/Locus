@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useBatchStore } from '@/stores/useBatchStore';
@@ -140,4 +141,40 @@ export async function restore(file: File) {
       else localStorage.setItem(k, v);
     throw err;
   }
+}
+
+export async function exportAllStudyDataZip(): Promise<Blob> {
+  const zip = new JSZip();
+  const backupBlob = await backup();
+  zip.file('locus-backup.json', await backupBlob.text());
+
+  const materials = Object.values(useLibraryStore.getState().materialsById);
+  const notesFolder = zip.folder('notes');
+  let noteCount = 0;
+  for (const mat of materials) {
+    if (mat.file_type === 'note' || Boolean(mat.content_md)) {
+      const safeName =
+        (mat.title || mat.id)
+          .replace(/[^a-z0-9\-_ ]+/gi, '-')
+          .trim()
+          .slice(0, 60) || mat.id;
+      notesFolder?.file(`${safeName}.md`, mat.content_md ?? '');
+      noteCount += 1;
+    }
+  }
+
+  zip.file(
+    'README.md',
+    [
+      '# LOCUS Study Archive',
+      '',
+      `Exported: ${new Date().toISOString()}`,
+      `Markdown Notes Included: ${noteCount}`,
+      '',
+      '- `locus-backup.json`: Full Dexie + workspace/course/retention archive (compatible with LOCUS Restore).',
+      '- `notes/*.md`: Human-readable Markdown copies of your Library notes.',
+    ].join('\n'),
+  );
+
+  return zip.generateAsync({ type: 'blob' });
 }

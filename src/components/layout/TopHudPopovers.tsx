@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Calendar,
@@ -28,6 +29,8 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { FlowButton } from '@/components/ui/FlowButton';
 import { LiquidGlassSurface } from '@/components/ui/LiquidGlassSurface';
 import { LocusIcon } from '@/components/ui/LocusIcon';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import { readAiUsageSnapshotSync, getAiUsageSummary, type AiUsageSummary } from '@/lib/dexie';
 import { computeGlobalStreak } from '@/lib/commandUtils';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { doesScheduleBlockOccurOnDate } from '@/lib/scheduleUtils';
@@ -487,6 +490,8 @@ export function TopHudQuickCapture() {
     return d.toISOString().slice(0, 16);
   });
   const ref = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLFormElement | null>(null);
+  const [pos, setPos] = useState({ top: 56, left: 12 });
 
   const createTask = useCommandStore((s) => s.createTask);
   const createSticky = useCommandStore((s) => s.createSticky);
@@ -496,8 +501,22 @@ export function TopHudQuickCapture() {
 
   useEffect(() => {
     if (!open) return;
+    if (typeof window !== 'undefined' && ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      const cardW = Math.min(288, window.innerWidth - 24);
+      const rawLeft = rect.right - cardW;
+      setPos({
+        top: Math.round(rect.bottom + 8),
+        left: Math.max(12, Math.min(rawLeft, window.innerWidth - cardW - 12)),
+      });
+    }
     const onDown = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        ref.current &&
+        !ref.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
@@ -569,23 +588,27 @@ export function TopHudQuickCapture() {
         <QuickCaptureSquircleIcon className="h-[16px] w-[16px] shrink-0" />
       </button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.form
-            onSubmit={(e) => void handleSubmit(e)}
-            role="dialog"
-            aria-label="Quick Capture"
-            data-testid="tophud-quick-capture-popover"
-            initial={{ opacity: 0, y: 6, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.96 }}
-            transition={{
-              type: 'spring',
-              stiffness: 420,
-              damping: 22,
-            }}
-            className="locus-dock-surface locus-overlay-safe absolute top-full right-0 z-50 mt-2 w-72 rounded-[var(--radius-card)] p-3 shadow-2xl"
-          >
+      {typeof document !== 'undefined'
+        ? createPortal(
+            <AnimatePresence>
+              {open ? (
+                <motion.form
+                  ref={popoverRef}
+                  onSubmit={(e) => void handleSubmit(e)}
+                  role="dialog"
+                  aria-label="Quick Capture"
+                  data-testid="tophud-quick-capture-popover"
+                  initial={{ opacity: 0, y: 6, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 420,
+                    damping: 22,
+                  }}
+                  style={{ top: pos.top, left: pos.left }}
+                  className="locus-dock-surface locus-overlay-safe fixed z-[70] w-72 max-w-[calc(100vw-24px)] rounded-[var(--radius-card)] p-3 shadow-2xl"
+                >
             <div className="mb-2.5 flex items-center gap-1 rounded-full bg-[var(--bg-pill-track)] p-0.5 text-[11px] font-medium">
               {(
                 [
@@ -655,9 +678,12 @@ export function TopHudQuickCapture() {
                 Save
               </button>
             </div>
-          </motion.form>
-        ) : null}
-      </AnimatePresence>
+                </motion.form>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
@@ -1311,6 +1337,7 @@ export function TopHudUserMenu() {
   const [open, setOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   const user = useAuthStore((s) => s.user);
   const profile = useAuthStore((s) => s.profile);
@@ -1340,7 +1367,12 @@ export function TopHudUserMenu() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        ref.current &&
+        !ref.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
@@ -1417,22 +1449,25 @@ export function TopHudUserMenu() {
         </span>
       </button>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div
-            role="menu"
-            aria-label="User menu"
-            data-testid="tophud-user-menu-popover"
-            initial={{ opacity: 0, y: 6, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.96 }}
-            transition={{
-              type: 'spring',
-              stiffness: 420,
-              damping: 22,
-            }}
-            className="locus-overlay-safe glass-card fixed top-14 right-3 z-50 w-64 p-2 sm:absolute sm:top-full sm:right-0 sm:mt-2"
-          >
+      {typeof document !== 'undefined'
+        ? createPortal(
+            <AnimatePresence>
+              {open ? (
+                <motion.div
+                  ref={menuRef}
+                  role="menu"
+                  aria-label="User menu"
+                  data-testid="tophud-user-menu-popover"
+                  initial={{ opacity: 0, y: 6, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 420,
+                    damping: 22,
+                  }}
+                  className="locus-overlay-safe !fixed right-3 top-14 z-[70] w-[232px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-76px)] overflow-y-auto rounded-[var(--radius-card)] p-2"
+                >
             {/* User Identity Header */}
             <div className="mb-1.5 border-b border-[var(--border-subtle)] px-2.5 py-2">
               <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
@@ -1509,9 +1544,185 @@ export function TopHudUserMenu() {
                 <span>Sign Out</span>
               </button>
             </div>
-          </motion.div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
+/**
+ * Compact TopHud Sync Status pill + portal popover displaying storage mode
+ * (Local-First Dexie vs Synced to Supabase), pending queue count, and 1-tap Sync Now.
+ */
+export function TopHudSyncPill() {
+  const [open, setOpen] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const [aiUsage, setAiUsage] = useState<AiUsageSummary>(() =>
+    readAiUsageSnapshotSync(),
+  );
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+
+  const syncState = useBatchStore((s) => s.syncState);
+  const pendingSyncCount = useBatchStore((s) => s.pendingSyncCount);
+  const retryPendingSync = useBatchStore((s) => s.retryPendingSync);
+  const isDemoMode = useAuthStore((s) => s.isDemoMode);
+  const isAnonymous = useAuthStore((s) => s.isAnonymous);
+
+  const isOffline =
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    syncState === 'offline';
+
+  const modeLabel =
+    isOffline || isDemoMode || isAnonymous || !isSupabaseConfigured
+      ? 'Local-First Dexie'
+      : 'Synced to Supabase';
+
+  useEffect(() => {
+    if (!open) return;
+    void getAiUsageSummary().then(setAiUsage);
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target) || popRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const handleSyncNow = async () => {
+    setSyncingNow(true);
+    try {
+      await retryPendingSync();
+    } finally {
+      setSyncingNow(false);
+    }
+  };
+
+  return (
+    <div className="relative hidden sm:inline-flex">
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="tophud-sync-pill"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+      >
+        {isOffline ? (
+          <CloudOff className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+        ) : syncState === 'saving' || syncingNow ? (
+          <RefreshCw
+            className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]"
+            aria-hidden="true"
+          />
+        ) : (
+          <Cloud
+            className={cn(
+              'h-3.5 w-3.5',
+              isDemoMode || isAnonymous || !isSupabaseConfigured
+                ? 'text-sky-500'
+                : 'text-emerald-500',
+            )}
+            aria-hidden="true"
+          />
+        )}
+        <span className="hidden xl:inline">{modeLabel}</span>
+        {pendingSyncCount > 0 ? (
+          <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-amber-600 dark:text-amber-300">
+            {pendingSyncCount}
+          </span>
         ) : null}
-      </AnimatePresence>
+      </button>
+
+      {typeof document !== 'undefined'
+        ? createPortal(
+            <AnimatePresence>
+              {open ? (
+                <motion.div
+                  ref={popRef}
+                  role="dialog"
+                  aria-label="Sync and local cache status"
+                  data-testid="tophud-sync-popover"
+                  initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                  className="locus-overlay-safe !fixed right-4 top-14 z-[70] w-[264px] max-w-[calc(100vw-24px)] rounded-[var(--radius-card)] p-3 text-xs shadow-2xl"
+                >
+                  <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      Sync &amp; Storage
+                    </span>
+                    <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                      {modeLabel}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 space-y-1.5 text-[11.5px]">
+                    <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                      <span>Pending queue</span>
+                      <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                        {pendingSyncCount}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                      <span>AI cache hit rate</span>
+                      <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                        {aiUsage.hitRatePct}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                      <span>Today&apos;s AI calls</span>
+                      <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                        {aiUsage.todayRequests}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                    <button
+                      type="button"
+                      data-testid="tophud-sync-now-btn"
+                      disabled={syncingNow || isOffline}
+                      onClick={() => void handleSyncNow()}
+                      className="locus-accent-btn inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-locus-sm px-3 text-[11.5px] font-semibold disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={cn('h-3.5 w-3.5', syncingNow && 'animate-spin')}
+                        aria-hidden="true"
+                      />
+                      <span>{syncingNow ? 'Syncing…' : 'Sync Now'}</span>
+                    </button>
+                    <Link
+                      to="/settings"
+                      onClick={() => setOpen(false)}
+                      className="inline-flex min-h-[34px] items-center justify-center rounded-locus-sm border border-[var(--border-subtle)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Transparency
+                    </Link>
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

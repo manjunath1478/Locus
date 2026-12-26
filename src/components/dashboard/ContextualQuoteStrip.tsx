@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { Pin, RotateCw, Plus, Play } from 'lucide-react';
 import { entry, pulse, useEvents, owner } from '@/lib/studyPulse';
 import { supabase } from '@/lib/supabase';
+import {
+  isMissingTableOrColumnError,
+  isTableKnownMissing,
+  markTableMissing,
+} from '@/lib/supabaseHelpers';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useCountdownStore } from '@/stores/useCountdownStore';
 import { useBatchStore } from '@/stores/useBatchStore';
@@ -34,30 +39,47 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    if (!user || demo) return;
+    if (!user || demo || isTableKnownMissing('study_preferences')) return;
+    let cancelled = false;
     void (async () => {
-      const { data, error } = await supabase
-        .from('study_preferences')
-        .select('*')
-        .eq('user_id', user)
-        .maybeSingle();
-      const local = await pulse.events.get(user + ':quote:personal');
-      if (error || owner() !== user) return;
-      if (data && data.changed > (local?.time ?? 0))
-        await pulse.events.put({
-          ...entry('quote', data.mantra, data.favorite, undefined, 'personal'),
-          time: data.changed,
-        });
-      else if (local && (!data || local.time > data.changed))
-        await supabase
+      try {
+        const { data, error } = await supabase
           .from('study_preferences')
-          .upsert({
+          .select('*')
+          .eq('user_id', user)
+          .maybeSingle();
+        if (cancelled) return;
+        if (error) {
+          if (isMissingTableOrColumnError(error)) {
+            markTableMissing('study_preferences', error);
+          }
+          return;
+        }
+        const local = await pulse.events.get(user + ':quote:personal');
+        if (cancelled || owner() !== user) return;
+        if (data && (data.changed ?? 0) > (local?.time ?? 0)) {
+          await pulse.events.put({
+            ...entry('quote', data.mantra ?? '', data.favorite ?? '', undefined, 'personal'),
+            time: data.changed ?? Date.now(),
+          });
+        } else if (local && (!data || local.time > (data.changed ?? 0))) {
+          const { error: upsertErr } = await supabase.from('study_preferences').upsert({
             user_id: user,
             mantra: local.title,
             favorite: local.target ?? '',
             changed: local.time,
           });
+          if (upsertErr && isMissingTableOrColumnError(upsertErr)) {
+            markTableMissing('study_preferences', upsertErr);
+          }
+        }
+      } catch {
+        // ignore transient network errors
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [user, demo]);
   const hour = now.getHours(),
     late = hour < 5 || hour >= 22;

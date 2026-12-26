@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { Check, Copy, Play } from 'lucide-react';
 import { ArtifactCard } from '@/components/ai/chat/ArtifactCard';
+import { VisualArtifactRenderer } from '@/components/ai/VisualArtifactRenderer';
 import { chartData, Quiz, quizData } from '@/components/ai/chat/InteractiveBlocks';
 import { classifyVisualBlock, splitInlineSvg } from '@/features/ai-playground/playgroundUtils';
 import { queueSnippet } from '@/lib/lumi/codeBridge';
@@ -81,23 +82,29 @@ function CodeBlockCard({
   language,
   code,
   onSendToLocus,
+  onExplainNode,
 }: {
   language?: string;
   code: string;
   onSendToLocus?: (target: 'Task' | 'Notes' | 'Flashcards', content: string) => void;
+  onExplainNode?: (prompt: string) => void;
 }) {
   const navigate = useNavigate();
   const [copied, setCopied] = useState(false);
 
   const visualKind = classifyVisualBlock(language, code);
-  if (visualKind === 'mermaid') {
+  if (
+    visualKind === 'locus-graph' ||
+    visualKind === 'locus-chart' ||
+    visualKind === 'locus-interactive' ||
+    visualKind === 'mermaid'
+  ) {
     return (
-      <ArtifactCard
-        kind="mermaid"
-        title="Mermaid Diagram"
-        language="mermaid"
+      <VisualArtifactRenderer
+        kind={visualKind}
         code={code}
         onSendToLocus={onSendToLocus}
+        onExplainNode={onExplainNode}
       />
     );
   }
@@ -175,12 +182,14 @@ export interface AIMathMarkdownProps {
   content: string;
   isStreaming?: boolean;
   onSendToLocus?: (target: 'Task' | 'Notes' | 'Flashcards', content: string) => void;
+  onExplainNode?: (prompt: string) => void;
 }
 
 export function AIMathMarkdown({
   content,
   isStreaming = false,
   onSendToLocus,
+  onExplainNode,
 }: AIMathMarkdownProps) {
   const normalized = normalizeLatexDelimiters(content);
   const chunks = splitInlineSvg(normalized);
@@ -217,6 +226,7 @@ export function AIMathMarkdown({
                       language={language}
                       code={codeText}
                       onSendToLocus={onSendToLocus}
+                      onExplainNode={onExplainNode}
                     />
                   );
                 }
@@ -262,7 +272,7 @@ export function AIMathMarkdown({
       {isStreaming && (
         <span
           aria-hidden="true"
-          className="ml-1 inline-block h-4 w-1.5 animate-pulse rounded-full bg-[var(--accent-primary)] align-middle"
+          className="ml-1 inline-block h-[1.05em] w-[2px] animate-pulse bg-amber-400 align-middle"
         />
       )}
     </div>

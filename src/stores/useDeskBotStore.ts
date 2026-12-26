@@ -2,6 +2,7 @@ import {saveMemory} from '@/lib/local-ai/lumi'
 import {useAuthStore} from '@/stores/useAuthStore'
 import {useWorkspaceStore} from '@/stores/useWorkspaceStore'
 import { create } from 'zustand';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 
 export type DeskBotShellFinish =
@@ -275,11 +276,7 @@ function loadPrefs(): PersistedBotPrefs {
 
 function savePrefs(prefs: PersistedBotPrefs): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Ignore quota errors
-  }
+  debouncedStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
 }
 
 export interface DeskBotStoreState extends PersistedBotPrefs {

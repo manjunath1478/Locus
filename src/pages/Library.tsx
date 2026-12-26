@@ -5,7 +5,8 @@ import {
   ConfirmDeleteDialog,
   useDeleteConfirmation,
 } from '@/components/ui/ConfirmDeleteDialog';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { SectionErrorBoundary } from '@/components/ui/SectionErrorBoundary';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Archive,
@@ -45,11 +46,30 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { NoteCard } from '@/components/library/NoteCard';
-import { NoteEditor } from '@/components/library/NoteEditor';
 import { saveCompressedNoteImage } from '@/components/library/NoteLocalMedia';
 import { VideoFolderGallery } from '@/components/library/VideoFolderGallery';
 import { AudioPlayer } from '@/components/notes/AudioPlayer';
-import { PdfStudio } from '@/components/pdf/PdfStudio';
+import { CardGridSkeleton, ListRowsSkeleton } from '@/components/ui/Skeleton';
+
+const LazyNoteEditor = lazy(() =>
+  import('@/components/library/NoteEditor').then((m) => ({
+    default: m.NoteEditor,
+  })),
+);
+const LazyPdfStudio = lazy(() =>
+  import('@/components/pdf/PdfStudio').then((m) => ({
+    default: m.PdfStudio,
+  })),
+);
+
+function WorkspaceSkeleton() {
+  return (
+    <div className="space-y-4 p-2">
+      <ListRowsSkeleton count={2} />
+      <CardGridSkeleton count={3} aspect="aspect-[4/3]" />
+    </div>
+  );
+}
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { FlowButton } from '@/components/ui/FlowButton';
 import { AppleDisclosure, AppleDropdown, AppleSegmentedControl } from '@/components/ui/apple';
@@ -277,8 +297,10 @@ export default function LibraryPage({
   const { isEmbeddedInStudyPanel } = useStudySidePanelBridge();
   const search = useSearch({ strict: false }) as {
     materialId?: string;
+    doc?: string;
     page?: number;
   };
+  const requestedMaterialId = search.materialId ?? search.doc;
   const [embeddedPageState, setEmbeddedPageState] = useState<number | undefined>(embeddedPage);
 
   const foldersById = useLibraryStore((s) => s.foldersById);
@@ -288,6 +310,9 @@ export default function LibraryPage({
   const activeMaterialId = useLibraryStore((s) => s.activeMaterialId);
   const activeFolderId = useLibraryStore((s) => s.activeFolderId);
   const showOtherWorkspaces = useLibraryStore((s) => s.showOtherWorkspaces);
+  const syncStatus = useLibraryStore((s) => s.syncStatus);
+  const syncError = useLibraryStore((s) => s.syncError);
+  const retrySync = useLibraryStore((s) => s.retrySync);
 
   const setActiveMaterialId = useLibraryStore((s) => s.setActiveMaterialId);
   const setActiveFolderId = useLibraryStore((s) => s.setActiveFolderId);
@@ -361,7 +386,7 @@ export default function LibraryPage({
   const immersiveHidden = usePdfWorkbenchStore((s) => s.immersiveHidden);
   const setImmersiveHidden = usePdfWorkbenchStore((s) => s.setImmersiveHidden);
 
-  const searchTargetExists = Boolean(search.materialId && materialsById[search.materialId]);
+  const searchTargetExists = Boolean(requestedMaterialId && materialsById[requestedMaterialId]);
 
   // Sync embedded deep-link target when passed from Study Mode Side Panel
   useEffect(() => {
@@ -381,16 +406,18 @@ export default function LibraryPage({
   // Sync deep-link ?materialId=$id&page=$page into activeMaterialId
   useEffect(() => {
     if (isEmbeddedInStudyPanel) return;
-    if (search.materialId && searchTargetExists) {
-      setActiveMaterialId(search.materialId);
-    } else if (!search.materialId && activeMaterialId) {
+    if (requestedMaterialId && searchTargetExists) {
+      if (activeMaterialId !== requestedMaterialId) {
+        setActiveMaterialId(requestedMaterialId);
+      }
+    } else if (!requestedMaterialId && activeMaterialId) {
       // Allow direct URL navigation back to /library to close viewer
       setImmersiveHidden(false);
       setActiveMaterialId(null);
     }
     // Intentionally sync on URL search or hydration readiness
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search.materialId, searchTargetExists, isEmbeddedInStudyPanel]);
+  }, [requestedMaterialId, searchTargetExists, isEmbeddedInStudyPanel]);
 
   const workspacesById = workspaces;
   const firstWorkspaceId = workspaceOrder[0] ?? null;
@@ -544,20 +571,32 @@ export default function LibraryPage({
   );
 
   const folderItemStatsById = useMemo(() => {
+    const childCounts = new Map<string, number>();
+    for (const f of activeFolders) {
+      if (f.parent_id) {
+        childCounts.set(f.parent_id, (childCounts.get(f.parent_id) ?? 0) + 1);
+      }
+    }
+    const matCounts = new Map<string, number>();
+    for (const m of allMaterials) {
+      if (!m.folder_id) continue;
+      if (m.file_type === 'note' && parseNoteMeta(m.content_md).trashedAt) continue;
+      matCounts.set(m.folder_id, (matCounts.get(m.folder_id) ?? 0) + 1);
+    }
+    const snapCounts = new Map<string, number>();
+    for (const s of allScreenshots) {
+      const key = s.folderName.trim().toLowerCase();
+      snapCounts.set(key, (snapCounts.get(key) ?? 0) + 1);
+    }
+
     const map: Record<
       string,
       { itemCount: number; workspaceName: string | null; workspaceColor: string | null }
     > = {};
     for (const folder of activeFolders) {
-      const childCount = activeFolders.filter((f) => f.parent_id === folder.id).length;
-      const matCount = allMaterials.filter((m) => {
-        if (m.folder_id !== folder.id) return false;
-        if (m.file_type === 'note' && parseNoteMeta(m.content_md).trashedAt) return false;
-        return true;
-      }).length;
-      const snapCount = allScreenshots.filter(
-        (s) => s.folderName.trim().toLowerCase() === folder.name.trim().toLowerCase(),
-      ).length;
+      const childCount = childCounts.get(folder.id) ?? 0;
+      const matCount = matCounts.get(folder.id) ?? 0;
+      const snapCount = snapCounts.get(folder.name.trim().toLowerCase()) ?? 0;
       const ws = folder.workspace_ids.map((id) => workspacesById[id]).find(Boolean) ?? null;
       map[folder.id] = {
         itemCount: childCount + matCount + snapCount,
@@ -870,7 +909,7 @@ export default function LibraryPage({
   // Active Material View (PDF Studio, Markdown NoteEditor, or Media Preview)
   const effectiveMaterialId = isEmbeddedInStudyPanel
     ? activeMaterialId
-    : (search.materialId ?? activeMaterialId);
+    : (requestedMaterialId ?? activeMaterialId);
   const activeMaterial = effectiveMaterialId
     ? (materialsById[effectiveMaterialId] ?? null)
     : null;
@@ -888,22 +927,30 @@ export default function LibraryPage({
         }
       >
         {activeMaterial.file_type === 'pdf' ? (
-          <PdfStudio
-            materialId={activeMaterial.id}
-            initialPage={isEmbeddedInStudyPanel ? embeddedPageState : search.page}
-            onBack={() => {
-              setImmersiveHidden(false);
-              closeMaterial();
-            }}
-          />
+          <SectionErrorBoundary sectionName="PDF Studio" onReset={closeMaterial}>
+            <Suspense fallback={<WorkspaceSkeleton />}>
+              <LazyPdfStudio
+                materialId={activeMaterial.id}
+                initialPage={isEmbeddedInStudyPanel ? embeddedPageState : search.page}
+                onBack={() => {
+                  setImmersiveHidden(false);
+                  closeMaterial();
+                }}
+              />
+            </Suspense>
+          </SectionErrorBoundary>
         ) : activeMaterial.file_type === 'note' ? (
-          <NoteEditor
-            material={activeMaterial}
-            onBack={closeMaterial}
-            initialAction={pendingEditorAction}
-            onConsumeInitialAction={() => setPendingEditorAction(null)}
-            onOpenAiImport={() => setImportOpen(true)}
-          />
+          <SectionErrorBoundary sectionName="Note Editor" onReset={closeMaterial}>
+            <Suspense fallback={<WorkspaceSkeleton />}>
+              <LazyNoteEditor
+                material={activeMaterial}
+                onBack={closeMaterial}
+                initialAction={pendingEditorAction}
+                onConsumeInitialAction={() => setPendingEditorAction(null)}
+                onOpenAiImport={() => setImportOpen(true)}
+              />
+            </Suspense>
+          </SectionErrorBoundary>
         ) : (
           <MediaPreviewPanel material={activeMaterial} onBack={closeMaterial} />
         )}
@@ -1536,6 +1583,15 @@ export default function LibraryPage({
             <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
               {activeMaterials.length} {activeMaterials.length === 1 ? 'item' : 'items'}
             </span>
+            {syncStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => void retrySync()}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-600 transition hover:bg-amber-500/20 dark:text-amber-300"
+              >
+                {syncError || 'Sync failed · Retry'}
+              </button>
+            )}
           </div>
 
           {!isEmbeddedInStudyPanel && workspaceOrder.length > 0 ? (

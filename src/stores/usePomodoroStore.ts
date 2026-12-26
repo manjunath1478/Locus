@@ -11,6 +11,7 @@ import {
 import { showLocalNotification } from '@/lib/notifications';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { computeSessionOutcome, type SessionOutcome } from '@/lib/timerSession';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useCommandStore } from '@/stores/useCommandStore';
@@ -150,11 +151,7 @@ function loadInitialPomoState(): PersistedPomoState {
 
 function persistPomoState(state: PersistedPomoState): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(LS_POMO_STATE, JSON.stringify(state));
-  } catch {
-    // ignore storage quota
-  }
+  debouncedStorage.setItem(LS_POMO_STATE, JSON.stringify(state));
 }
 
 function readBool(key: string, fallback: boolean): boolean {

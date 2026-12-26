@@ -172,7 +172,7 @@ export function ProfileHeroCard() {
               ) : (
                 <span>{getInitials(resolvedName)}</span>
               )}
-              <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+              <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-100 sm:opacity-0 transition-opacity sm:group-hover:opacity-100 group-focus-visible:opacity-100">
                 <Camera className="h-5 w-5 text-white" aria-hidden="true" />
               </span>
             </button>

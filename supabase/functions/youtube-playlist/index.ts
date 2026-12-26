@@ -20,6 +20,10 @@
  * STRICTLY OMITS Tier 4 (Fake AI Syllabus Fallback) — never fabricates video lists.
  */
 
+import { requireAuthenticatedUser } from '../_shared/auth.ts';
+import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { checkRateLimit } from '../_shared/rateLimit.ts';
+
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -52,18 +56,6 @@ declare const Deno: {
   env: { get(key: string): string | undefined };
   serve(handler: (req: Request) => Response | Promise<Response>): void;
 };
-
-function buildCorsHeaders(req: Request): Record<string, string> {
-  const configuredOrigin = Deno.env.get('ALLOWED_ORIGIN');
-  const origin = configuredOrigin || req.headers.get('origin') || '*';
-  return {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Headers':
-      'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Content-Type': 'application/json; charset=utf-8',
-  };
-}
 
 function parseYouTubeTarget(rawInput: string): {
   playlistId: string | null;
@@ -782,16 +774,37 @@ async function extractTier3Invidious(
 // EDGE FUNCTION ENTRYPOINT
 // =============================================================================
 Deno.serve(async (req: Request): Promise<Response> => {
-  const headers = buildCorsHeaders(req);
-
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers });
+    return handleCorsPreflight(req);
   }
+
+  const headers = buildCorsHeaders(req, {
+    'Content-Type': 'application/json; charset=utf-8',
+  });
 
   if (req.method !== 'POST') {
     return new Response(
       JSON.stringify({ error: 'Method not allowed. Send POST with { urlOrId }.' }),
       { status: 405, headers },
+    );
+  }
+
+  const auth = await requireAuthenticatedUser(req, headers);
+  if (auth.response) {
+    return auth.response;
+  }
+
+  const rl = checkRateLimit(`ytpl:${auth.userId}`, 60, 60_000);
+  if (!rl.allowed) {
+    return new Response(
+      JSON.stringify({ error: 'Too many requests. Please wait a moment.' }),
+      {
+        status: 429,
+        headers: {
+          ...headers,
+          'Retry-After': String(rl.retryAfterSec),
+        },
+      },
     );
   }
 

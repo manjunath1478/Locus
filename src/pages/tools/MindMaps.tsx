@@ -1,4 +1,5 @@
 import { pushSmartToast } from '@/components/ui/SmartToast';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { removeBranch } from '@/lib/qaRules';
 import {
   useEffect,
@@ -8,7 +9,16 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { motion } from 'framer-motion';
-import { FolderPlus, Plus, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  FolderPlus,
+  GitBranch,
+  Maximize2,
+  MoreHorizontal,
+  Plus,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { ToolCollectionBar } from '@/components/tools/ToolCollectionBar';
 import { AIToolsTriggerButton } from '@/components/ai-drawer';
 import {
@@ -103,7 +113,10 @@ export default function MindMapsTool() {
   const [formError, setFormError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [highlightUnseenOnly, setHighlightUnseenOnly] = useState(false);
-  const mapViewport=useRef<HTMLDivElement>(null);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
+  const mapViewport = useRef<HTMLDivElement>(null);
+  const mobileLabelInputRef = useRef<HTMLInputElement | null>(null);
 
   const cycleNodeMastery = (nodeId: string) => {
     const order: readonly NodeMasteryState[] = ['unseen', 'learning', 'mastered'];
@@ -411,9 +424,9 @@ export default function MindMapsTool() {
           </FlowButton>
         </div>
       ) : (
-        <section className="glass-card rounded-locus-lg p-5 sm:p-6">
-          {/* Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+        <section className="glass-card rounded-locus-lg p-4 sm:p-6">
+          {/* Desktop Controls Bar (collapsed into compact floating pill on mobile < md:) */}
+          <div className="hidden flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4 md:flex">
             <form
               onSubmit={handleAddChild}
               noValidate
@@ -600,7 +613,7 @@ export default function MindMapsTool() {
           ) : (
             <div ref={mapViewport} className="mt-4 overflow-auto rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]">
               <div
-                className="relative h-[430px] min-w-[780px] origin-top-left transition-transform duration-150"
+                className="relative h-[430px] min-w-full origin-top-left transition-transform duration-150 md:min-w-[780px]"
                 style={{ transform: `scale(${zoom})` }}
               >
                 <svg
@@ -653,6 +666,17 @@ export default function MindMapsTool() {
                         type="button"
                         data-lumi-id={node.id}
                         data-mastery={mastery}
+                        onClick={() => {
+                          if (connectSourceId && connectSourceId !== node.id) {
+                            persist(
+                              nodes.map((n) =>
+                                n.id === node.id ? { ...n, parentId: connectSourceId } : n,
+                              ),
+                            );
+                            setConnectSourceId(null);
+                            pushSmartToast('Nodes connected');
+                          }
+                        }}
                         onDoubleClick={() => cycleNodeMastery(node.id)}
                         onPointerDown={(e) => onNodePointerDown(node, e)}
                         onPointerMove={onNodePointerMove}
@@ -692,6 +716,168 @@ export default function MindMapsTool() {
           <p className="mt-3 text-xs text-[var(--text-muted)]">
             Drag any node to reposition · Click a node to select it as parent for new branches.
           </p>
+
+          {/* Mobile Floating Bottom Pill (< md:) */}
+          <div
+            data-testid="mindmap-mobile-pill"
+            className="fixed bottom-[82px] left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-2 py-1 shadow-xl backdrop-blur-xl md:hidden"
+          >
+            <button
+              type="button"
+              data-testid="mindmap-mobile-add-btn"
+              onClick={() => {
+                setMobileToolsOpen(true);
+                window.setTimeout(() => mobileLabelInputRef.current?.focus(), 90);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-[var(--accent-primary)] px-3 text-[11px] font-semibold whitespace-nowrap text-[var(--accent-contrast)]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add Node</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-mobile-connect-btn"
+              onClick={() => {
+                if (connectSourceId) {
+                  setConnectSourceId(null);
+                  return;
+                }
+                const source = visibleNodes.find((n) => n.id === selectedId) ?? visibleNodes[0];
+                if (!source) return;
+                setConnectSourceId(source.id);
+                pushSmartToast(`Tap another node to link under "${source.label}"`);
+              }}
+              className={cn(
+                'inline-flex min-h-[40px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap transition',
+                connectSourceId
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]',
+              )}
+            >
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{connectSourceId ? 'Tap Target' : 'Connect'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-mobile-fit-btn"
+              onClick={() => {
+                setZoom(1);
+                if (mapViewport.current) {
+                  mapViewport.current.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+                }
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+            >
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Fit View</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mindmap-mobile-tools-btn"
+              onClick={() => setMobileToolsOpen(true)}
+              aria-label="Open Mind Map tools"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tools</span>
+            </button>
+          </div>
+
+          <BottomSheet
+            open={mobileToolsOpen}
+            onClose={() => setMobileToolsOpen(false)}
+            title="Mind Map Tools"
+          >
+            <div className="space-y-4 pb-2">
+              <form
+                onSubmit={(e) => {
+                  handleAddChild(e);
+                  if (newLabel.trim()) setMobileToolsOpen(false);
+                }}
+                noValidate
+                className="flex items-center gap-2"
+              >
+                <input
+                  ref={mobileLabelInputRef}
+                  type="text"
+                  value={newLabel}
+                  onChange={(e) => {
+                    setNewLabel(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="New concept node label..."
+                  className="min-h-[44px] min-w-0 flex-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-xs text-[var(--text-primary)]"
+                />
+                <FlowButton
+                  variant="accent"
+                  size="md"
+                  type="submit"
+                  className="min-h-[44px] shrink-0 px-3.5 text-xs font-semibold"
+                >
+                  Add
+                </FlowButton>
+              </form>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center overflow-hidden rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]">
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.max(0.7, Math.round((z - 0.1) * 10) / 10))}
+                    aria-label="Zoom out mind map"
+                    className="min-h-[40px] px-3 text-xs text-[var(--text-secondary)]"
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoom(1)}
+                    className="min-h-[40px] px-3 font-mono text-xs tabular-nums text-[var(--text-primary)]"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.min(1.4, Math.round((z + 0.1) * 10) / 10))}
+                    aria-label="Zoom in mind map"
+                    className="min-h-[40px] px-3 text-xs text-[var(--text-secondary)]"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <FlowButton
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    handleDeleteNode();
+                    setMobileToolsOpen(false);
+                  }}
+                  disabled={
+                    !nodeMap.get(selectedId) || nodeMap.get(selectedId)?.parentId === null
+                  }
+                  className="min-h-[40px] px-3 text-xs"
+                >
+                  Delete Selected
+                </FlowButton>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <AIToolsTriggerButton
+                  toolId="mind-map-expander"
+                  testId="mindmaps-mobile-ai-tools-btn"
+                />
+                <ImportExportActions
+                  moduleId="mindmaps"
+                  open={importOpen}
+                  onOpenChange={setImportOpen}
+                  onCommitImport={handleCommitImport}
+                  onExport={handleExport}
+                  activeCollectionName={activeCollection?.name}
+                  collectionUnitLabel={TOOL_COLLECTION_META.mindmaps.singular}
+                />
+              </div>
+            </div>
+          </BottomSheet>
         </section>
       )}
       <ConfirmDeleteDialog {...dialogProps} />

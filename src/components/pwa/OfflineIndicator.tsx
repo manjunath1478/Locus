@@ -1,10 +1,18 @@
-import { WifiOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { WifiOff, X } from 'lucide-react';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
+  const [dismissed, setDismissed] = useState(false);
 
-  if (isOnline) {
+  useEffect(() => {
+    if (isOnline) {
+      setDismissed(false);
+    }
+  }, [isOnline]);
+
+  if (isOnline || dismissed) {
     return null;
   }
 
@@ -13,10 +21,18 @@ export function OfflineIndicator() {
       role="status"
       aria-live="polite"
       data-testid="offline-indicator"
-      className="fixed top-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-locus-md border border-amber-500/40 bg-amber-950/90 px-3.5 py-2 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md"
+      className="fixed bottom-[76px] left-3 z-30 flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-locus-md border border-amber-500/40 bg-amber-950/90 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md sm:bottom-4 sm:left-4"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-      <span>Offline Mode — Serving cached notes, PDFs, and ambient audio.</span>
+      <span className="truncate">Offline Mode — Serving cached notes, PDFs, and ambient audio.</span>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Dismiss offline notice"
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-amber-300/80 transition hover:bg-amber-500/20 hover:text-amber-100"
+      >
+        <X className="h-3 w-3" aria-hidden="true" />
+      </button>
     </div>
   );
 }

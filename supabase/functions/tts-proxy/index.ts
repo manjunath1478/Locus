@@ -1,12 +1,10 @@
+import { requireAuthenticatedUser } from '../_shared/auth.ts';
+import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { checkRateLimit } from '../_shared/rateLimit.ts';
+
 declare const Deno: {
   env: { get(name: string): string | undefined };
   serve(handler: (request: Request) => Response | Promise<Response>): void;
-};
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
 const LANG_MAP: Record<string, string> = {
@@ -19,10 +17,35 @@ const LANG_MAP: Record<string, string> = {
 
 Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') {
-    return new Response('ok', { status: 200, headers: corsHeaders });
+    return handleCorsPreflight(request);
   }
+
+  const corsHeaders = buildCorsHeaders(request);
+
   if (request.method !== 'POST') {
-    return Response.json({ ok: false, error: 'Method not allowed' }, { status: 405, headers: corsHeaders });
+    return Response.json(
+      { ok: false, error: 'Method not allowed' },
+      { status: 405, headers: corsHeaders },
+    );
+  }
+
+  const auth = await requireAuthenticatedUser(request, corsHeaders);
+  if (auth.response) {
+    return auth.response;
+  }
+
+  const rl = checkRateLimit(`tts:${auth.userId}`, 30, 60_000);
+  if (!rl.allowed) {
+    return Response.json(
+      { ok: false, error: 'Too many requests. Please wait a moment.' },
+      {
+        status: 429,
+        headers: {
+          ...corsHeaders,
+          'Retry-After': String(rl.retryAfterSec),
+        },
+      },
+    );
   }
 
   const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();

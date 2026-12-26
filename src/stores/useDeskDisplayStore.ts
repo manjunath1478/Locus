@@ -1,5 +1,6 @@
 import { widgetPrefs, type WidgetPrefs } from '@/components/widgets/widgetSkins';
 import { create } from 'zustand';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 
 export type DeskDisplaySpaceId = 'study' | 'bedside' | 'chill' | 'eink-paper';
@@ -391,11 +392,7 @@ function loadPrefs(): DeskDisplayPrefs {
 
 function savePrefs(prefs: DeskDisplayPrefs): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // ignore storage quota errors
-  }
+  debouncedStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
 }
 
 export interface DeskDisplayStoreState extends DeskDisplayPrefs {

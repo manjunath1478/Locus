@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { skins, getWidgetSkinStyle, type WidgetSkinId } from '@/components/widgets/widgetSkins';
 import { Clock, Moon, Palette, X } from 'lucide-react';
 import { CLOCK_FACE_CATALOG } from '@/components/desk-display/deskDisplayUtils';
@@ -45,16 +46,16 @@ export function DeskCustomizeDrawer(_props: DeskCustomizeDrawerProps) {
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <>
       <div
         aria-hidden="true"
         onClick={() => setOpen(false)}
-        className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]"
+        className="fixed inset-0 z-[75] bg-black/50 backdrop-blur-[2px]"
       />
       <div
         data-testid="desk-customize-drawer"
-        className="locus-overlay-safe fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] w-full flex-col rounded-t-locus-lg border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xl sm:inset-y-0 sm:right-0 sm:left-auto sm:max-h-none sm:max-w-sm sm:rounded-none sm:border-t-0 sm:border-l"
+        className="locus-overlay-safe fixed inset-x-0 bottom-0 z-[80] flex max-h-[82dvh] w-full flex-col rounded-t-locus-lg border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xl sm:inset-y-0 sm:right-0 sm:left-auto sm:max-h-none sm:max-w-sm sm:rounded-none sm:border-t-0 sm:border-l"
       >
       <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-[var(--border-strong)] sm:hidden" />
 
@@ -277,7 +278,8 @@ export function DeskCustomizeDrawer(_props: DeskCustomizeDrawerProps) {
         </section>
       </div>
     </div>
-    </>
+    </>,
+    document.body,
   );
 }
 

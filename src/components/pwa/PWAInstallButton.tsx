@@ -117,7 +117,7 @@ function InstallGuideDialog({
       aria-labelledby="pwa-install-guide-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
     >
-      <div className="glass-card w-full max-w-sm rounded-locus-lg p-6">
+      <div className="glass-card max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-locus-lg p-6">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             {isIOS ? (

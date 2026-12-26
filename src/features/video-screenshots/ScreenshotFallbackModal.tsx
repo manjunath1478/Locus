@@ -138,7 +138,7 @@ export function ScreenshotFallbackModal({
         className="fixed inset-0 bg-black/70 backdrop-blur-sm"
       />
 
-      <div className="relative z-10 w-full max-w-md overflow-hidden rounded-locus-md border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-canvas)_96%,transparent)] p-5 text-[var(--text-primary)] shadow-[var(--shadow-glass)] backdrop-blur-2xl">
+      <div className="relative z-10 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-locus-md border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-canvas)_96%,transparent)] p-5 text-[var(--text-primary)] shadow-[var(--shadow-glass)] backdrop-blur-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-locus-sm border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]">

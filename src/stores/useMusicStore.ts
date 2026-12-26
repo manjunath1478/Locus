@@ -1,5 +1,6 @@
 import { validStream, shuffleBag } from '@/lib/qaRules';
 import { create } from 'zustand';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { ambientAudio } from '@/lib/ambientAudio';
 import {
   bulkSavePersistedMusicTracks,
@@ -481,7 +482,7 @@ function writePlaybackToStorage(state: {
       isShuffled: state.isShuffle,
       repeatMode: state.repeatMode,
     });
-    window.localStorage.setItem(LS_MUSIC_PLAYBACK_V2, serialized);
+    debouncedStorage.setItem(LS_MUSIC_PLAYBACK_V2, serialized);
     lastPersistedSec = Math.floor(state.currentTime);
     lastPersistedEpoch = Date.now();
     lastPersistedTrackId = state.activeTrackId;

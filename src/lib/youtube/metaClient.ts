@@ -3,7 +3,46 @@ import { supabase } from '@/lib/supabase';
 import type { youtubeMeta } from '../../../supabase/functions/_shared/youtubeMeta';
 
 type ResponseData = Awaited<ReturnType<typeof youtubeMeta>>;
-export type VideoMeta = Extract<ResponseData, { videoId: string }>;
+export type VideoMeta = Extract<ResponseData, { videoId: string }> & {
+  isFallback?: boolean;
+  fallbackLabel?: string;
+};
+
+export async function fetchYouTubeOembedFallback(
+  videoId: string,
+  fallbackTitle?: string,
+  durationSec = 0,
+): Promise<VideoMeta | null> {
+  if (typeof fetch !== 'function') return null;
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+      `https://www.youtube.com/watch?v=${videoId}`,
+    )}&format=json`;
+    const res = await fetch(oembedUrl);
+    if (!res.ok) return null;
+    const payload = (await res.json().catch(() => null)) as {
+      title?: string;
+      author_name?: string;
+    } | null;
+    if (!payload?.title && !fallbackTitle) return null;
+    return {
+      ok: true,
+      videoId,
+      title: payload?.title?.trim() || fallbackTitle || 'Lecture Video',
+      channelTitle: payload?.author_name?.trim() || 'YouTube',
+      durationSec,
+      description: '',
+      chapters: [],
+      topComments: [],
+      commentsDisabled: false,
+      resources: [],
+      isFallback: true,
+      fallbackLabel: 'Basic preview',
+    } as unknown as VideoMeta;
+  } catch {
+    return null;
+  }
+}
 
 function getSupabaseEdgeConfig() {
   const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
@@ -53,9 +92,9 @@ async function callYoutubeMetaEdge(body: Record<string, string>): Promise<Respon
     if (!response.ok) {
       const errJson = (await response.json().catch(() => null)) as { reason?: string; error?: string } | null;
       if (errJson?.reason?.endsWith('_MISSING')) {
-        throw new Error('YouTube metadata requires YOUTUBE_API_KEY in Supabase Edge Function secrets.');
+        throw new Error('Metadata fallback active');
       }
-      throw new Error(errJson?.error || `YouTube metadata unavailable (HTTP ${response.status}).`);
+      throw new Error('YouTube metadata temporarily unavailable.');
     }
 
     const parsed = (await response.json().catch(() => null)) as ResponseData | null;
@@ -83,10 +122,10 @@ async function request(body: Record<string, string>) {
   const data = await callYoutubeMetaEdge(body);
   if (!data?.ok) {
     if (data?.reason === 'YOUTUBE_API_KEY_MISSING') {
-      throw new Error('YouTube metadata requires YOUTUBE_API_KEY in Supabase Edge Function secrets.');
+      throw new Error('Metadata fallback active');
     }
     if (data?.reason === 'VIDEO_UNAVAILABLE') {
-      throw new Error('YouTube video metadata unavailable for this video ID.');
+      throw new Error('Video metadata unavailable.');
     }
     if (data?.reason === 'INVALID_REQUEST') {
       throw new Error('Invalid YouTube metadata request.');
@@ -113,12 +152,29 @@ async function readVideo(videoId: string) {
       /* Replace corrupt records. */
     }
   }
-  const data = await request({ action: 'video-meta', videoId });
+  let data: ResponseData;
+  try {
+    data = await request({ action: 'video-meta', videoId });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'Video metadata unavailable.' || msg === 'Invalid YouTube metadata request.') {
+      throw err;
+    }
+    const oembedMeta = await fetchYouTubeOembedFallback(videoId);
+    if (oembedMeta) {
+      await cacheBlob(
+        path,
+        new Blob([JSON.stringify(oembedMeta)], { type: 'application/json' }),
+      ).catch(() => {});
+      return oembedMeta;
+    }
+    throw new Error('Offline metadata preview');
+  }
   if (!data.videoId) throw new Error('Video unavailable.');
   await cacheBlob(path, new Blob([JSON.stringify(data)], { type: 'application/json' })).catch(
     () => {},
   );
-  return data;
+  return data as VideoMeta;
 }
 
 export function fetchVideoMeta(videoId: string) {

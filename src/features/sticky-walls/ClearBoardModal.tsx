@@ -53,7 +53,7 @@ export function ClearBoardModal({
             exit={{ opacity: 0, scale: 0.95, y: 8 }}
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             onClick={(e) => e.stopPropagation()}
-            className="glass-card w-full max-w-sm rounded-locus-lg border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-canvas)_95%,transparent)] p-6 shadow-2xl"
+            className="glass-card max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-locus-lg border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--bg-canvas)_95%,transparent)] p-6 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">

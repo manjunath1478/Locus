@@ -1,4 +1,9 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import {
+  getCachedAiResponse,
+  recordAiUsageTelemetry,
+  setCachedAiResponse,
+} from '@/lib/dexie';
 
 export type AiTextPart = { type: 'text'; text: string };
 export type AiImagePart = { type: 'image_url'; image_url: { url: string } };
@@ -44,10 +49,16 @@ export interface StreamAiResult {
 }
 
 export type AiLaneMode = 'fast' | 'standard' | 'deep' | 'gemma';
+export type AiTier = 'fast' | 'balanced' | 'deep';
+
+const AI_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const inflightAiRequests = new Map<string, Promise<string>>();
 
 export interface StreamAiOptions {
   stream?: true;
   mode?: AiLaneMode;
+  tier?: AiTier;
+  skipCache?: boolean;
   voice?: boolean;
   voiceLang?: 'en' | 'hinglish' | 'kanglish' | 'hi' | 'kn';
   temperature?: number;
@@ -57,6 +68,94 @@ export interface StreamAiOptions {
   onThinkingToken?: (token: string) => void;
   onModelUsed?: (model: string) => void;
   onDelta?: (delta: SseDelta) => void;
+}
+
+export function resolveAiTierAndMode(
+  tier?: AiTier,
+  mode?: AiLaneMode,
+): { tier: AiTier; mode: AiLaneMode } {
+  if (tier === 'fast') return { tier: 'fast', mode: mode === 'gemma' ? 'gemma' : 'fast' };
+  if (tier === 'deep') return { tier: 'deep', mode: 'deep' };
+  if (tier === 'balanced') return { tier: 'balanced', mode: 'standard' };
+  if (mode === 'fast' || mode === 'gemma') return { tier: 'fast', mode };
+  if (mode === 'deep') return { tier: 'deep', mode: 'deep' };
+  return { tier: 'balanced', mode: 'standard' };
+}
+
+export function estimateAiTokens(messages: AiMessage[], output = ''): number {
+  let chars = output.length;
+  for (const m of messages) {
+    chars += typeof m.content === 'string' ? m.content.length : extractPartText(m.content).length;
+  }
+  return Math.max(1, Math.ceil(chars / 4));
+}
+
+export function applySlidingWindowBudget(
+  messages: AiMessage[],
+  maxRecentTurns = 6,
+): AiMessage[] {
+  const systemMsgs = messages.filter((m) => m.role === 'system');
+  const turns = messages.filter((m) => m.role !== 'system');
+  if (turns.length <= maxRecentTurns) return messages;
+
+  const archived = turns.slice(0, turns.length - maxRecentTurns);
+  const recent = turns.slice(-maxRecentTurns);
+  const maxSummaryChars = 720; // <= 180 tokens (~4 chars/token)
+  const compressed = archived
+    .map((m) => {
+      const txt =
+        typeof m.content === 'string' ? m.content : extractPartText(m.content);
+      return `${m.role === 'assistant' ? 'A' : 'U'}: ${txt.replace(/\s+/g, ' ').trim().slice(0, 140)}`;
+    })
+    .join(' | ');
+  const trimmedSummary =
+    compressed.length > maxSummaryChars
+      ? `${compressed.slice(0, maxSummaryChars - 1).trimEnd()}…`
+      : compressed;
+
+  const summaryMsg: AiMessage = {
+    role: 'system',
+    content: `Rolling context summary (${archived.length} earlier turns): ${trimmedSummary}`,
+  };
+  return [...systemMsgs, summaryMsg, ...recent];
+}
+
+function hashStableString(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function buildAiCacheKey(
+  tier: AiTier,
+  mode: AiLaneMode,
+  messages: AiMessage[],
+  temperature?: number,
+): string {
+  const serialized = messages
+    .map((m) => `${m.role}:${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`)
+    .join('\n');
+  return `ai-v1:${tier}:${mode}:${temperature ?? 0.7}:${hashStableString(serialized)}`;
+}
+
+async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 const visualGuidance =
@@ -112,6 +211,7 @@ async function requestEndpoint(
   messages: AiMessage[],
   options: {
     mode?: AiLaneMode;
+    tier?: AiTier;
     voice?: boolean;
     voiceLang?: 'en' | 'hinglish' | 'kanglish' | 'hi' | 'kn';
     stream: boolean;
@@ -123,62 +223,86 @@ async function requestEndpoint(
   const env = (import.meta as ImportMeta & { env?: Record<string, unknown> }).env;
   const isDev = env?.DEV === true;
   const supabaseUrl = String(env?.VITE_SUPABASE_URL ?? '').replace(/\/$/, '');
+  const { mode: effectiveMode } = resolveAiTierAndMode(options.tier, options.mode);
+  const budgeted = applySlidingWindowBudget(messages);
+  const finalMessages =
+    options.stream && !options.voice ? withVisualGuidance(budgeted) : budgeted;
   const payloadJson = JSON.stringify({
     action: 'chat',
     ...(options.voice ? { voice: true } : {}),
     ...(options.voiceLang ? { voiceLang: options.voiceLang } : {}),
-    messages: options.stream && !options.voice ? withVisualGuidance(messages) : messages,
+    messages: finalMessages,
     stream: options.stream,
     temperature: options.temperature ?? 0.7,
-    mode: options.mode,
+    mode: effectiveMode,
     max_tokens: options.maxTokens,
   });
 
-  if (isDev) {
+  const retryDelaysMs = [800, 2000];
+
+  const attemptOnce = async (): Promise<Response> => {
+    if (isDev) {
+      try {
+        const devResp = await fetch('/api/dev-ai-proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: options.signal,
+          body: payloadJson,
+        });
+        if (devResp.ok || devResp.status === 429) return devResp;
+        if (devResp.status !== 503 && devResp.status !== 404) {
+          throw new AiGatewayError(await parseErrorMessage(devResp), devResp.status);
+        }
+        // If local proxy is missing or unconfigured (503/404) and Supabase is unavailable, surface 503 for retry
+        if (!isSupabaseConfigured || !supabaseUrl) {
+          if (devResp.status === 503) return devResp;
+          throw new AiGatewayError(await parseErrorMessage(devResp), devResp.status);
+        }
+        // Fall through to deployed Supabase Edge Function if local proxy lacks key
+      } catch (err) {
+        if (err instanceof AiGatewayError || options.signal?.aborted) throw err;
+        const isVitest = Boolean(env?.VITEST) || env?.MODE === 'test';
+        if (!isSupabaseConfigured || isVitest) {
+          throw new AiGatewayError('Offline — local commands still work', 0);
+        }
+      }
+    }
+
+    if (!isSupabaseConfigured || !supabaseUrl) {
+      throw new AiGatewayError('AI gateway is not configured.', 503);
+    }
+
+    let response: Response;
     try {
-      const devResp = await fetch('/api/dev-ai-proxy', {
+      response = await fetch(`${supabaseUrl}/functions/v1/ai-gateway`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getSupabaseGatewayHeaders(),
         signal: options.signal,
         body: payloadJson,
       });
-      if (devResp.ok) return devResp;
-      if (devResp.status !== 503 && devResp.status !== 404) {
-        throw new AiGatewayError(await parseErrorMessage(devResp), devResp.status);
-      }
-      // Fall through to deployed Supabase Edge Function if local proxy lacks key
     } catch (err) {
-      if (err instanceof AiGatewayError || options.signal?.aborted) throw err;
-      const isVitest = Boolean(env?.VITEST) || env?.MODE === 'test';
-      if (!isSupabaseConfigured || isVitest) {
-        throw new AiGatewayError('Offline — local commands still work', 0);
+      if (options.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
       }
+      throw new AiGatewayError('Offline — local commands still work', 0);
     }
-  }
+    return response;
+  };
 
-  if (!isSupabaseConfigured || !supabaseUrl) {
-    throw new AiGatewayError('AI gateway is not configured.', 503);
-  }
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    const response = await attemptOnce();
+    if (response.ok) return response;
 
-  let response: Response;
-  try {
-    response = await fetch(`${supabaseUrl}/functions/v1/ai-gateway`, {
-      method: 'POST',
-      headers: await getSupabaseGatewayHeaders(),
-      signal: options.signal,
-      body: payloadJson,
-    });
-  } catch (err) {
-    if (options.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw err;
+    if ((response.status === 429 || response.status === 503) && attempt < retryDelaysMs.length) {
+      const jitter = Math.floor(Math.random() * 240);
+      await sleepWithAbort(retryDelaysMs[attempt]! + jitter, options.signal);
+      continue;
     }
-    throw new AiGatewayError('Offline — local commands still work', 0);
-  }
 
-  if (!response.ok) {
     throw new AiGatewayError(await parseErrorMessage(response), response.status);
   }
-  return response;
+
+  throw new AiGatewayError('AI gateway temporarily unavailable.', 503);
 }
 
 function extractPartText(value: unknown): string {
@@ -309,6 +433,8 @@ export async function completeAi(
   messages: AiMessage[],
   options: {
     mode?: StreamAiOptions['mode'];
+    tier?: AiTier;
+    skipCache?: boolean;
     voice?: boolean;
     voiceLang?: StreamAiOptions['voiceLang'];
     stream?: false;
@@ -317,23 +443,106 @@ export async function completeAi(
     signal?: AbortSignal;
   } = {},
 ) {
-  const response = await requestEndpoint(messages, { ...options, stream: false });
-  const payload = (await response.json()) as {
-    content?: string;
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  payload.content ??= payload.choices?.[0]?.message?.content;
-  if (typeof payload.content !== 'string' || !payload.content.trim()) {
-    throw new AiGatewayError('The AI gateway returned an empty response.', 502);
+  const { tier, mode } = resolveAiTierAndMode(options.tier, options.mode);
+  const budgeted = applySlidingWindowBudget(messages);
+  const cacheKey = buildAiCacheKey(tier, mode, budgeted, options.temperature);
+
+  if (!options.skipCache && !options.voice) {
+    const cached = await getCachedAiResponse(cacheKey);
+    if (cached?.text) {
+      void recordAiUsageTelemetry({
+        cacheHit: true,
+        tokensEst: cached.tokensEst,
+        tier,
+        model: cached.model || mode,
+      });
+      return cached.text;
+    }
   }
-  return payload.content;
+
+  if (!options.signal && !options.skipCache) {
+    const pending = inflightAiRequests.get(cacheKey);
+    if (pending) return pending;
+  }
+
+  const run = (async () => {
+    const response = await requestEndpoint(budgeted, {
+      ...options,
+      tier,
+      mode,
+      stream: false,
+    });
+    const modelHeader = response.headers.get('X-NVIDIA-Model') ?? mode;
+    const payload = (await response.json()) as {
+      content?: string;
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    payload.content ??= payload.choices?.[0]?.message?.content;
+    if (typeof payload.content !== 'string' || !payload.content.trim()) {
+      throw new AiGatewayError('The AI gateway returned an empty response.', 502);
+    }
+    const text = payload.content;
+    const tokensEst = estimateAiTokens(budgeted, text);
+    void recordAiUsageTelemetry({
+      cacheHit: false,
+      tokensEst,
+      tier,
+      model: modelHeader,
+    });
+    if (!options.skipCache && !options.voice) {
+      void setCachedAiResponse({
+        cacheKey,
+        model: modelHeader,
+        tier,
+        text,
+        tokensEst,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + AI_CACHE_TTL_MS,
+      });
+    }
+    return text;
+  })();
+
+  if (!options.signal && !options.skipCache) {
+    inflightAiRequests.set(cacheKey, run);
+    return run.finally(() => inflightAiRequests.delete(cacheKey));
+  }
+  return run;
 }
 
 export async function streamAiDetailed(messages: AiMessage[], options: StreamAiOptions = {}): Promise<StreamAiResult> {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('lumi-stream', { detail: 1 }));
+  const { tier, mode } = resolveAiTierAndMode(options.tier, options.mode);
+  const budgeted = applySlidingWindowBudget(messages);
+  const cacheKey = buildAiCacheKey(tier, mode, budgeted, options.temperature);
   try {
-    const response = await requestEndpoint(messages, { ...options, stream: true });
-    return await readSseStream(response, options);
+    const response = await requestEndpoint(budgeted, {
+      ...options,
+      tier,
+      mode,
+      stream: true,
+    });
+    const res = await readSseStream(response, options);
+    const modelUsed = res.modelUsed ?? mode;
+    const tokensEst = estimateAiTokens(budgeted, res.content);
+    void recordAiUsageTelemetry({
+      cacheHit: false,
+      tokensEst,
+      tier,
+      model: modelUsed,
+    });
+    if (!options.skipCache && !options.voice && res.content.trim()) {
+      void setCachedAiResponse({
+        cacheKey,
+        model: modelUsed,
+        tier,
+        text: res.content,
+        tokensEst,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + AI_CACHE_TTL_MS,
+      });
+    }
+    return res;
   } catch (error) {
     if (error instanceof AiStreamAbortedError) throw error;
     if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {

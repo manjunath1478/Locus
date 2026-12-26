@@ -1,4 +1,9 @@
-import {TeachBack} from '@/components/study/FeynmanCheckModal';
+import { Link } from '@tanstack/react-router';
+import { TeachBack } from '@/components/study/FeynmanCheckModal';
+import {
+  buildSourceBacklinkUrl,
+  formatSourceBacklinkLabel,
+} from '@/lib/ecosystem/bridge';
 import { NoteTools } from '@/components/power/NoteTools'
 import {VoiceDictationButton} from '../ai/VoiceDictationButton'
 import {
@@ -23,6 +28,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code,
+  ExternalLink,
   FileCode2,
   Flag,
   GripVertical,
@@ -1934,6 +1940,18 @@ export function NoteEditor({
         {/* Tags & Workspaces Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
           <div className="flex flex-wrap items-center gap-1.5">
+            {meta.sourceBacklink ? (
+              <Link
+                to={buildSourceBacklinkUrl(meta.sourceBacklink) as never}
+                data-testid="note-source-backlink"
+                className="inline-flex items-center gap-1 rounded-locus-sm border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)] transition hover:brightness-110"
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[220px]">
+                  {formatSourceBacklinkLabel(meta.sourceBacklink)}
+                </span>
+              </Link>
+            ) : null}
             {meta.tags.map((tag) => (
               <span
                 key={tag}
@@ -2114,7 +2132,7 @@ export function NoteEditor({
         <div
           data-testid="note-floating-dock"
           className={cn(
-            'no-print sticky z-30 mx-auto max-w-full',
+            'no-print locus-cq-notes-bar sticky z-30 mx-auto flex w-full max-w-full justify-center',
             isSidebarEmbed ? 'bottom-2' : 'bottom-[86px] lg:bottom-[92px]',
           )}
         >
@@ -2147,7 +2165,7 @@ export function NoteEditor({
             </div>
           ) : null}
 
-          <div className="liquid-glass locus-no-scrollbar locus-cq-notes-bar relative flex max-w-full items-center gap-0.5 overflow-x-auto rounded-locus-md px-2.5 py-1.5">
+          <div className="liquid-glass locus-no-scrollbar relative flex w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-locus-md px-2.5 py-1.5">
             {/* Headings */}
             {(
               [

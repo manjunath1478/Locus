@@ -299,7 +299,7 @@ export function RetentionShowcaseCard() {
         >
           <span className="inline-flex items-center gap-1.5">
             <Award className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-            <span>Apple Milestone Badges &amp; Combo Progress</span>
+            <span>Milestone Badges &amp; Combo Progress</span>
           </span>
           <ChevronDown
             className={cn('h-3.5 w-3.5 transition-transform', badgesOpen && 'rotate-180')}

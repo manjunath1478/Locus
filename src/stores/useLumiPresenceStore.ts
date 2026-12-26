@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { cacheBlob } from '@/lib/dexie';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { useRetentionStore } from '@/stores/retentionStore';
 
 const LS_KEY = 'locus:lumi_presence_v1';
@@ -287,7 +288,7 @@ const DEFAULT_PERSISTED: PersistedPresence = {
 function readPersistedPresence(): PersistedPresence {
   if (typeof window === 'undefined') return DEFAULT_PERSISTED;
   try {
-    const raw = window.localStorage.getItem(LS_KEY);
+    const raw = debouncedStorage.getItem(LS_KEY) as string | null;
     if (!raw) return DEFAULT_PERSISTED;
     const parsed = JSON.parse(raw) as Partial<PersistedPresence>;
     return {
@@ -300,16 +301,13 @@ function readPersistedPresence(): PersistedPresence {
 }
 
 function writePersistedPresence(next: PersistedPresence): void {
+  const serialized = JSON.stringify(next);
   if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(LS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
-    }
+    debouncedStorage.setItem(LS_KEY, serialized);
   }
   void cacheBlob(
     BLOB_PATH,
-    new Blob([JSON.stringify(next)], { type: 'application/json' }),
+    new Blob([serialized], { type: 'application/json' }),
     'application/json',
   ).catch(() => undefined);
 }

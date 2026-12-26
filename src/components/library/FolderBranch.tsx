@@ -60,12 +60,18 @@ export function FolderBranch({
     );
   }
 
-  function entries(parent: string | null): React.ReactNode {
-    return (children.get(parent) ?? []).map((folder) => {
-      const subFolders = children.get(folder.id) ?? [];
-      const folderMaterials = onOpenMaterial ? (materialsByFolder.get(folder.id) ?? []) : [];
-      const hasChildren = subFolders.length > 0 || folderMaterials.length > 0;
-      const isSelected = active === folder.id;
+  function entries(parent: string | null, visited = new Set<string>()): React.ReactNode {
+    return (children.get(parent) ?? [])
+      .filter((folder) => !visited.has(folder.id))
+      .map((folder) => {
+        const nextVisited = new Set(visited);
+        nextVisited.add(folder.id);
+        const subFolders = (children.get(folder.id) ?? []).filter(
+          (child) => !nextVisited.has(child.id),
+        );
+        const folderMaterials = onOpenMaterial ? (materialsByFolder.get(folder.id) ?? []) : [];
+        const hasChildren = subFolders.length > 0 || folderMaterials.length > 0;
+        const isSelected = active === folder.id;
 
       if (!hasChildren) {
         return (
@@ -144,7 +150,7 @@ export function FolderBranch({
                 <span className="truncate">Open {folder.name}</span>
               </span>
             </motion.button>
-            {entries(folder.id)}
+            {entries(folder.id, nextVisited)}
             {folderMaterials.map(renderMaterialLeaf)}
           </WorkspaceBranch>
         </motion.div>

@@ -21,6 +21,21 @@ export type NoteFontFamily = 'sans' | 'serif' | 'handwritten' | 'mono';
 export type NoteFontSize = 'sm' | 'md' | 'lg';
 export type NoteHighlightColor = 'yellow' | 'mint' | 'sky' | 'pink';
 
+export type NoteSourceBacklink =
+  | {
+      sourceType: 'lecture';
+      batchId: string;
+      lectureId: string;
+      timestampSec: number;
+      title?: string;
+    }
+  | {
+      sourceType: 'pdf';
+      docId: string;
+      pageNum: number;
+      title?: string;
+    };
+
 export interface NoteMetadata {
   v: 1;
   isPinned: boolean;
@@ -36,6 +51,7 @@ export interface NoteMetadata {
   mediaIds: string[];
   cornellCue: string;
   cornellSummary: string;
+  sourceBacklink?: NoteSourceBacklink;
 }
 
 export interface NoteChecklistItem {
@@ -248,13 +264,25 @@ export function stripNoteMetaHeader(contentMd: string | null | undefined): strin
   return contentMd.replace(META_REGEX, '').trimStart();
 }
 
+const NOTE_META_CACHE = new Map<string, NoteMetadata>();
+const NOTE_META_CACHE_MAX = 400;
+
 export function parseNoteMeta(contentMd: string | null | undefined): NoteMetadata {
   if (!contentMd) return createDefaultNoteMeta();
+  if (contentMd.length <= 20_000) {
+    const cached = NOTE_META_CACHE.get(contentMd);
+    if (cached) return cached;
+  }
   const match = contentMd.match(META_REGEX);
   if (!match?.[1]) {
-    return createDefaultNoteMeta({
+    const res = createDefaultNoteMeta({
       tags: extractInlineHashtags(contentMd),
     });
+    if (contentMd.length <= 20_000) {
+      if (NOTE_META_CACHE.size >= NOTE_META_CACHE_MAX) NOTE_META_CACHE.clear();
+      NOTE_META_CACHE.set(contentMd, res);
+    }
+    return res;
   }
   try {
     const parsed = JSON.parse(match[1]) as Partial<NoteMetadata>;
@@ -287,7 +315,7 @@ export function parseNoteMeta(contentMd: string | null | undefined): NoteMetadat
       : [];
     const inlineTags = extractInlineHashtags(stripNoteMetaHeader(contentMd));
 
-    return {
+    const res: NoteMetadata = {
       v: 1,
       isPinned: Boolean(parsed.isPinned),
       isArchived: Boolean(parsed.isArchived),
@@ -304,7 +332,17 @@ export function parseNoteMeta(contentMd: string | null | undefined): NoteMetadat
         : [],
       cornellCue: typeof parsed.cornellCue === 'string' ? parsed.cornellCue : '',
       cornellSummary: typeof parsed.cornellSummary === 'string' ? parsed.cornellSummary : '',
+      ...(parsed.sourceBacklink &&
+      typeof parsed.sourceBacklink === 'object' &&
+      'sourceType' in parsed.sourceBacklink
+        ? { sourceBacklink: parsed.sourceBacklink as NoteSourceBacklink }
+        : {}),
     };
+    if (contentMd.length <= 20_000) {
+      if (NOTE_META_CACHE.size >= NOTE_META_CACHE_MAX) NOTE_META_CACHE.clear();
+      NOTE_META_CACHE.set(contentMd, res);
+    }
+    return res;
   } catch {
     return createDefaultNoteMeta({
       tags: extractInlineHashtags(stripNoteMetaHeader(contentMd)),
@@ -326,7 +364,8 @@ function hasNonDefaultMeta(meta: NoteMetadata): boolean {
     Boolean(meta.pinHash) ||
     meta.mediaIds.length > 0 ||
     meta.cornellCue.trim().length > 0 ||
-    meta.cornellSummary.trim().length > 0
+    meta.cornellSummary.trim().length > 0 ||
+    Boolean(meta.sourceBacklink)
   );
 }
 

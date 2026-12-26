@@ -67,7 +67,7 @@ export function SessionDebriefModal({
         initial={{ opacity: 0, scale: 0.92, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-        className="glass-card locus-overlay-safe relative w-full max-w-lg rounded-locus-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl p-6 sm:p-7"
+        className="glass-card locus-overlay-safe relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-locus-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl p-6 sm:p-7"
       >
         <button
           type="button"

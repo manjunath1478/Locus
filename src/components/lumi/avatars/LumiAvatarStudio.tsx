@@ -79,6 +79,8 @@ export function LumiAvatarStudio({ open, onClose }: LumiAvatarStudioProps) {
       headerAction={
         <AppleSegmentedControl<StudioSection>
           size="sm"
+          fullWidth
+          className="sm:w-auto"
           layoutId="lumi-studio-sections"
           ariaLabel="Studio category"
           value={section}

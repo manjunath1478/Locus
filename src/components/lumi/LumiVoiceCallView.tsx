@@ -1,10 +1,45 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react';
+import { MicVAD } from '@ricky0123/vad-web';
+import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
+import { isBrowserSpeechRecognitionAvailable } from '@/lib/lumi/voiceEngine';
+import { cn } from '@/lib/utils';
 import {
-  getVoiceLanguageMeta,
-  LUMI_VOICE_LANGUAGES,
   useLumiPreferencesStore,
+  type LumiVoiceSttEngine,
 } from '@/stores/lumiPreferencesStore';
-import { LumiAvatar, type Pose } from './LumiAvatar';
+import type { LumiEventType } from '@/stores/useLumiPresenceStore';
+import { type Pose } from './LumiAvatar';
+
+type SpeechRecognitionCtor = new () => {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((e: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+function peakAmplitude(samples: Float32Array): number {
+  let max = 0;
+  for (let i = 0; i < samples.length; i += 4) {
+    const a = Math.abs(samples[i]);
+    if (a > max) max = a;
+  }
+  return max;
+}
 
 export function LumiVoiceCallView(props: {
   state: string;
@@ -19,261 +54,523 @@ export function LumiVoiceCallView(props: {
   const p = useLumiPreferencesStore();
   const latest = useRef(props);
   latest.current = props;
-  const [stream, setStream] = useState<MediaStream>();
+
+  const [micActive, setMicActive] = useState(false);
+  const [needsTapToStart, setNeedsTapToStart] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [hearingSpeech, setHearingSpeech] = useState(false);
+  const [modelProgress, setModelProgress] = useState<number | null>(null);
+  const [modelReady, setModelReady] = useState(false);
   const [error, setError] = useState('');
-  const [muted, mute] = useState(false),
-    [ptt, toggle] = useState(false),
-    [held, hold] = useState(false);
-  const [captions, show] = useState(true),
-    [partial, hear] = useState(''),
-    [level, meter] = useState(0);
-  const listening = props.state === 'listening' && !muted && (!ptt || held);
-  const transcript = useRef('');
-  function submit() {
-    const value = transcript.current.trim();
-    transcript.current = '';
-    hear('');
-    if (value) latest.current.send(value);
-  }
-  useEffect(() => {
-    let disposed = false,
-      frame = 0,
-      source: MediaStream | undefined,
-      ctx: AudioContext | undefined;
-    async function open() {
-      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-        function mobileTick(now: number) {
-          if (disposed) return;
-          meter(latest.current.state === 'listening' ? 0.25 + 0.22 * Math.abs(Math.sin(now / 220)) : 0);
-          frame = requestAnimationFrame(mobileTick);
-        }
-        frame = requestAnimationFrame(mobileTick);
-        return;
+  const [muted, setMuted] = useState(false);
+  const [ptt, setPtt] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [captions, setCaptions] = useState(true);
+  const [partial, setPartial] = useState('');
+  const [level, setLevel] = useState(0);
+
+  const vadRef = useRef<MicVAD | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const reqIdRef = useRef(0);
+  const pcmFramesRef = useRef<Float32Array[]>([]);
+  const recognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
+  const srSilenceTimerRef = useRef(0);
+  const srTranscriptRef = useRef('');
+  const disposedRef = useRef(false);
+  const pauseMsRef = useRef(p.pause || 1500);
+  pauseMsRef.current = p.pause || 1500;
+
+  const browserSrSupported = isBrowserSpeechRecognitionAvailable();
+  const activeEngine: LumiVoiceSttEngine =
+    p.voiceSttEngine === 'browser' && browserSrSupported ? 'browser' : 'moonshine';
+
+  const shouldListen =
+    !muted &&
+    !transcribing &&
+    !needsTapToStart &&
+    ((props.state === 'listening' && (!ptt || held)) ||
+      (props.state === 'speaking' && !ptt));
+
+  const releaseAllMicHardware = useCallback(() => {
+    window.clearTimeout(srSilenceTimerRef.current);
+    setMicActive(false);
+    setHearingSpeech(false);
+    setLevel(0);
+
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.abort();
+      } catch {
+        // ignore
       }
-      source = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      if (disposed) {
-        source.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      ctx = new AudioContext();
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      ctx.createMediaStreamSource(source).connect(analyser);
-      setStream(source);
-      const samples = new Float32Array(analyser.fftSize);
-      let since = 0,
-        floor = 0.008;
-      function tick(now: number) {
-        analyser.getFloatTimeDomainData(samples);
-        const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
-        meter(Math.min(1, rms * 7));
-        if (rms < 0.03) floor = 0.96 * floor + 0.04 * rms;
-        if (latest.current.state === 'speaking' && rms > Math.max(0.045, floor * 4)) {
-          since ||= now;
-          if (now - since >= 180) {
-            since = 0;
-            latest.current.interrupt();
-          }
-        } else since = 0;
-        frame = requestAnimationFrame(tick);
-      }
-      frame = requestAnimationFrame(tick);
+      recognitionRef.current = null;
     }
-    // Skip the discarded development mount before requesting permission.
-    queueMicrotask(() => {
-      if (disposed) return;
-      void open().catch((e) => {
-        source?.getTracks().forEach((track) => track.stop());
-        if (!disposed) setError('Microphone unavailable. ' + e.message);
-      });
-    });
-    const key = (e: KeyboardEvent) => {
-      if (
-        e.code === 'Space' &&
-        latest.current.state === 'speaking' &&
-        !(e.target instanceof HTMLSelectElement)
-      ) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        latest.current.interrupt();
+
+    if (vadRef.current) {
+      const vad = vadRef.current;
+      vadRef.current = null;
+      try {
+        vad.pause();
+        void vad.destroy();
+      } catch {
+        // ignore
       }
-    };
-    window.addEventListener('keydown', key, true);
-    return () => {
-      disposed = true;
-      window.removeEventListener('keydown', key, true);
-      cancelAnimationFrame(frame);
-      void ctx?.close();
-      source?.getTracks().forEach((t) => t.stop());
-    };
+    }
+    pcmFramesRef.current = [];
   }, []);
+
+  // Lazily boot Moonshine Web Worker when Moonshine Local is selected
   useEffect(() => {
-    stream?.getAudioTracks().forEach((t) => (t.enabled = !muted && (!ptt || held)));
-  }, [stream, muted, ptt, held]);
-  useEffect(() => {
-    if (props.state !== 'ready' && props.state !== 'offline') return;
-    const timer = setTimeout(() => latest.current.listen(), 250);
-    return () => clearTimeout(timer);
-  }, [props.state]);
-  useEffect(() => {
-    if (!stream || !listening) return;
-    const api = window as any;
-    const Recognition = api.SpeechRecognition || api.webkitSpeechRecognition;
-    if (!Recognition) {
-      setError('Speech recognition unavailable. Try Chrome or Edge.');
+    if (activeEngine !== 'moonshine') return;
+    if (!workerRef.current) {
+      const worker = new Worker(
+        new URL('../../workers/moonshineStt.worker.ts', import.meta.url),
+        { type: 'module' },
+      );
+      worker.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as {
+          type?: string;
+          progress?: number;
+          text?: string;
+          message?: string;
+        };
+        if (msg.type === 'progress' && typeof msg.progress === 'number') {
+          setModelProgress(msg.progress);
+        } else if (msg.type === 'ready') {
+          setModelProgress(null);
+          setModelReady(true);
+        } else if (msg.type === 'result') {
+          setTranscribing(false);
+          const cleaned = (msg.text ?? '').trim();
+          if (cleaned) {
+            setPartial(cleaned);
+            latest.current.send(cleaned);
+          } else if (latest.current.state === 'listening') {
+            latest.current.listen();
+          }
+        } else if (msg.type === 'error') {
+          setTranscribing(false);
+          setModelProgress(null);
+          setError(msg.message || 'Local speech model error.');
+        }
+      };
+      worker.postMessage({ type: 'init' });
+      workerRef.current = worker;
+    }
+  }, [activeEngine]);
+
+  const transcribePcm = useCallback((audio: Float32Array) => {
+    if (audio.length < 4000 || peakAmplitude(audio) <= 0.01) {
       return;
     }
-    const rec = new Recognition();
-    rec.lang = getVoiceLanguageMeta(p.voiceLanguage).sttLang;
-    rec.interimResults = true;
-    rec.continuous = true;
-    let stopped = false,
-      restart = 0,
-      endpoint = 0,
-      prefix = '';
-    function start() {
-      if (stopped) return;
-      prefix = transcript.current;
+    if (!workerRef.current) return;
+    setError('');
+    setTranscribing(true);
+    setHearingSpeech(false);
+    const id = ++reqIdRef.current;
+    const copy = new Float32Array(audio);
+    workerRef.current.postMessage({ type: 'transcribe', id, audio: copy }, [
+      copy.buffer,
+    ]);
+  }, []);
+
+  // Manage Silero VAD or Browser SpeechRecognition lifecycle strictly
+  useEffect(() => {
+    disposedRef.current = false;
+    if (!shouldListen) {
+      releaseAllMicHardware();
+      return;
+    }
+
+    let cancelled = false;
+    setError('');
+
+    if (activeEngine === 'browser') {
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor) {
+        setError('Browser SpeechRecognition is unavailable here. Switch to Moonshine Local.');
+        return;
+      }
+      const sr = new Ctor();
+      sr.lang = 'en-US';
+      sr.interimResults = true;
+      sr.continuous = true;
+      srTranscriptRef.current = '';
+      recognitionRef.current = sr;
+      setMicActive(true);
+
+      sr.onresult = (event) => {
+        let text = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          text += event.results[i][0]?.transcript ?? '';
+        }
+        const trimmed = text.trim();
+        srTranscriptRef.current = trimmed;
+        setPartial(trimmed);
+        setHearingSpeech(Boolean(trimmed));
+        if (trimmed && latest.current.state === 'speaking') {
+          latest.current.interrupt();
+        }
+        window.clearTimeout(srSilenceTimerRef.current);
+        if (trimmed) {
+          srSilenceTimerRef.current = window.setTimeout(() => {
+            const finalText = srTranscriptRef.current.trim();
+            srTranscriptRef.current = '';
+            setHearingSpeech(false);
+            if (finalText) {
+              try {
+                sr.stop();
+              } catch {
+                // ignore
+              }
+              latest.current.send(finalText);
+            }
+          }, pauseMsRef.current);
+        }
+      };
+
+      sr.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          setError('Microphone permission denied. Allow mic access in your browser.');
+          setNeedsTapToStart(true);
+        } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+          setError(`Speech recognition error: ${ev.error}`);
+        }
+      };
+
+      sr.onend = () => {
+        setMicActive(false);
+        setHearingSpeech(false);
+      };
+
       try {
-        rec.start(stream!.getAudioTracks()[0]);
+        sr.start();
       } catch {
-        try {
-          rec.start();
-        } catch {
-          setError('Could not start recognition.');
+        setNeedsTapToStart(true);
+      }
+
+      return () => {
+        cancelled = true;
+        releaseAllMicHardware();
+      };
+    }
+
+    // Moonshine + Silero VAD (@ricky0123/vad-web)
+    void (async () => {
+      try {
+        const vad = await MicVAD.new({
+          baseAssetPath: '/vad/',
+          onnxWASMBasePath: '/vad/',
+          redemptionMs: pauseMsRef.current,
+          preSpeechPadMs: 300,
+          minSpeechMs: 250,
+          onSpeechStart: () => {
+            if (cancelled || disposedRef.current) return;
+            setHearingSpeech(true);
+            pcmFramesRef.current = [];
+            if (latest.current.state === 'speaking') {
+              latest.current.interrupt();
+            }
+          },
+          onFrameProcessed: (probs, frame) => {
+            if (cancelled || disposedRef.current) return;
+            const amp = peakAmplitude(frame);
+            setLevel(Math.min(1, Math.max(probs.isSpeech * 0.7, amp * 3.5)));
+            if (probs.isSpeech > 0.35 || pcmFramesRef.current.length > 0) {
+              pcmFramesRef.current.push(new Float32Array(frame));
+              if (pcmFramesRef.current.length > 400) {
+                pcmFramesRef.current.shift();
+              }
+            }
+          },
+          onSpeechEnd: (audio) => {
+            if (cancelled || disposedRef.current) return;
+            setHearingSpeech(false);
+            pcmFramesRef.current = [];
+            transcribePcm(audio);
+          },
+        });
+
+        if (cancelled || disposedRef.current) {
+          vad.pause();
+          void vad.destroy();
+          return;
+        }
+        vadRef.current = vad;
+        vad.start();
+        setMicActive(true);
+      } catch (err) {
+        if (cancelled || disposedRef.current) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/notallowed|permission|denied/i.test(msg)) {
+          setError('Microphone permission denied. Allow mic access and tap Start.');
+          setNeedsTapToStart(true);
+        } else {
+          setError(`Mic / VAD unavailable: ${msg}`);
         }
       }
-    }
-    rec.onresult = (event: any) => {
-      if (stopped) return;
-      const text = Array.from(event.results, (result: any) => result[0].transcript).join(' ');
-      transcript.current = (prefix + ' ' + text).trim();
-      hear(transcript.current);
-      clearTimeout(endpoint);
-      if (!ptt)
-        endpoint = window.setTimeout(() => {
-          if (transcript.current) {
-            stopped = true;
-            submit();
-          }
-        }, p.pause);
-    };
-    rec.onerror = (event: any) => {
-      if (!stopped && event.error !== 'no-speech' && event.error !== 'aborted') {
-        stopped = true;
-        setError('Recognition stopped · ' + event.error);
-      }
-    };
-    rec.onend = () => {
-      if (!stopped) restart = window.setTimeout(start, 150);
-    };
-    setError('');
-    start();
+    })();
+
     return () => {
-      stopped = true;
-      clearTimeout(restart);
-      clearTimeout(endpoint);
-      rec.abort();
-      transcript.current = '';
-      hear('');
+      cancelled = true;
+      releaseAllMicHardware();
     };
-  }, [listening, stream, p.voiceLanguage, p.pause, ptt]);
+  }, [activeEngine, p.pause, releaseAllMicHardware, shouldListen, transcribePcm]);
+
+  useEffect(() => {
+    return () => {
+      disposedRef.current = true;
+      releaseAllMicHardware();
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    };
+  }, [releaseAllMicHardware]);
+
+  const handleManualSend = () => {
+    if (activeEngine === 'browser') {
+      const txt = (srTranscriptRef.current || partial).trim();
+      if (txt) {
+        srTranscriptRef.current = '';
+        setPartial('');
+        releaseAllMicHardware();
+        latest.current.send(txt);
+      }
+      return;
+    }
+
+    const frames = pcmFramesRef.current;
+    if (!frames.length) return;
+    const total = frames.reduce((acc, f) => acc + f.length, 0);
+    const merged = new Float32Array(total);
+    let offset = 0;
+    for (const f of frames) {
+      merged.set(f, offset);
+      offset += f.length;
+    }
+    pcmFramesRef.current = [];
+    transcribePcm(merged);
+  };
+
+  const eventOverride: LumiEventType | undefined =
+    props.state === 'thinking' || props.state === 'acting' || transcribing
+      ? 'ai_thinking'
+      : props.state === 'speaking'
+        ? 'ai_speaking'
+        : undefined;
+
+  const statusText = error
+    ? error
+    : modelProgress !== null && !modelReady && activeEngine === 'moonshine'
+      ? `Loading local speech model… ${modelProgress}%`
+      : transcribing
+        ? 'Transcribing…'
+        : props.state === 'thinking' || props.state === 'acting'
+          ? 'Thinking…'
+          : props.state === 'speaking'
+            ? 'Speaking · speak to interrupt'
+            : muted
+              ? 'Muted'
+              : needsTapToStart
+                ? 'Tap Start Listening to enable mic'
+                : hearingSpeech
+                  ? 'Hearing you…'
+                  : micActive
+                    ? 'Listening…'
+                    : 'Mic standby';
+
   return (
-    <section data-testid="lumi-voice-stage" className="overflow-y-auto text-center space-y-3 py-2">
-      <button
-        aria-label="Interrupt or send"
-        onClick={() => (props.state === 'listening' ? submit() : props.interrupt())}
-      >
-        <LumiAvatar size="lg" pose={props.pose} level={level} />
-      </button>
-      <div className="flex h-7 justify-center items-center gap-1">
-        {Array.from({ length: 28 }, (_, i) => (
-          <i
-            key={i}
-            className="w-1 rounded-full bg-[var(--lumi-aura-primary)]"
-            style={{ height: 4 + level * 22 * Math.abs(Math.sin(i * 4 + level)) }}
-          />
-        ))}
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {captions && (
-        <p
-          className="max-h-24 overflow-auto text-sm"
-          ref={(el) => {
-            if (el) el.scrollTop = el.scrollHeight;
+    <div
+      data-testid="lumi-voice-call-view"
+      className="flex flex-col items-center gap-3 py-2 text-center"
+    >
+      <div className="relative flex flex-col items-center">
+        <div
+          className={cn(
+            'rounded-full p-2 transition-transform duration-150',
+            micActive && hearingSpeech && 'ring-2 ring-[var(--lumi-aura-primary)]',
+          )}
+          style={{
+            transform: `scale(${1 + Math.min(0.14, level * 0.25)})`,
           }}
         >
-          {partial || props.caption || (muted ? 'Microphone muted' : ptt ? 'Hold to talk' : 'Speak when ready')}
-        </p>
-      )}
-      <div className="rounded-locus-md bg-[var(--tone)] p-3 space-y-3">
-        <div className="flex justify-between items-center">
-          <select
-            aria-label="Language"
-            value={p.voiceLanguage}
-            onChange={(e) => p.setVoiceLanguage(e.target.value as typeof p.voiceLanguage)}
-          >
-            {LUMI_VOICE_LANGUAGES.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.shortLabel}
-              </option>
-            ))}
-          </select>
-          <span>{props.engine || p.engine}</span>
-          <label>
-            {p.speechRate}×{' '}
-            <input
-              aria-label="Speech speed"
-              className="w-16"
-              type="range"
-              min=".9"
-              max="1.35"
-              step=".05"
-              value={p.speechRate}
-              onChange={(e) => p.setSpeechRate(+e.target.value)}
-            />
-          </label>
+          <LumiAvatarStage
+            size="lg"
+            eventOverride={eventOverride}
+            auraId={props.pose === 'speaking' ? undefined : undefined}
+          />
         </div>
-        <div className="flex flex-wrap gap-2 justify-center">
-          <button className="lumi-tool" onClick={() => mute(!muted)}>
-            {muted ? 'Unmute' : 'Mute'}
-          </button>
-          <button
-            className="lumi-tool"
-            onClick={() => {
-              hold(false);
-              toggle(!ptt);
-            }}
-          >
-            {ptt ? 'Push to talk' : 'Hands-free'}
-          </button>
-          <button className="lumi-tool" onClick={() => show(!captions)}>
-            CC {captions ? 'on' : 'off'}
-          </button>
-          {ptt && (
-            <button
-              disabled={muted}
-              className="lumi-tool touch-none"
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                props.interrupt();
-                hold(true);
-              }}
-              onLostPointerCapture={() => {
-                submit();
-                hold(false);
-              }}
-            >
-              Hold to talk
-            </button>
+        <p
+          data-testid="lumi-voice-status"
+          className={cn(
+            'mt-1 text-xs font-semibold',
+            error ? 'text-rose-500' : 'text-[var(--text-primary)]',
           )}
-          <button className="rounded-full bg-red-700 px-4 py-2 text-white" onClick={props.end}>
-            End call
+        >
+          {statusText}
+        </p>
+        <p className="text-[10px] text-[var(--text-muted)]">
+          {activeEngine === 'moonshine' ? 'Moonshine Local (Free)' : 'Browser Instant'}
+          {p.kokoroEnabled ? ' · Kokoro AI' : props.engine ? ` · ${props.engine}` : ''}
+        </p>
+      </div>
+
+      {needsTapToStart && (
+        <button
+          type="button"
+          onClick={() => {
+            setNeedsTapToStart(false);
+            setError('');
+            props.listen();
+          }}
+          className="rounded-full bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-semibold text-white shadow-md hover:opacity-90"
+        >
+          Start Listening
+        </button>
+      )}
+
+      {captions && (partial || props.caption) && (
+        <div className="max-h-24 w-full overflow-y-auto rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-left text-xs text-[var(--text-secondary)]">
+          {partial && (
+            <p className="mb-1 font-medium text-[var(--accent-primary)]">You: {partial}</p>
+          )}
+          {props.caption && <p className="text-[var(--text-primary)]">{props.caption}</p>}
+        </div>
+      )}
+
+      {/* English-Only Voice Controls */}
+      <div className="grid w-full grid-cols-2 gap-1.5 text-left text-[11px]">
+        <label className="flex flex-col gap-0.5">
+          <span className="text-[10px] text-[var(--text-muted)]">Voice Engine</span>
+          <select
+            aria-label="Voice Engine"
+            value={activeEngine}
+            onChange={(e) => p.setVoiceSttEngine(e.target.value as LumiVoiceSttEngine)}
+            className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
+          >
+            <option value="moonshine">Moonshine Local (Free)</option>
+            {browserSrSupported && <option value="browser">Browser Instant</option>}
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-0.5">
+          <span className="text-[10px] text-[var(--text-muted)]">Pause</span>
+          <select
+            aria-label="Pause duration"
+            value={p.pause}
+            onChange={(e) => p.setPause(Number(e.target.value))}
+            className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
+          >
+            <option value={1000}>1.0s</option>
+            <option value={1500}>1.5s</option>
+            <option value={2000}>2.0s</option>
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-0.5">
+          <span className="text-[10px] text-[var(--text-muted)]">Speed</span>
+          <select
+            aria-label="Speech speed"
+            value={p.speechRate}
+            onChange={(e) => p.setSpeechRate(Number(e.target.value))}
+            className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
+          >
+            <option value={1}>1.0x</option>
+            <option value={1.1}>1.1x</option>
+            <option value={1.25}>1.25x</option>
+            <option value={1.5}>1.5x</option>
+          </select>
+        </label>
+
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[10px] text-[var(--text-muted)]">Speaker</span>
+          <button
+            type="button"
+            aria-pressed={p.kokoroEnabled}
+            onClick={() => p.setKokoroEnabled(!p.kokoroEnabled)}
+            className={cn(
+              'h-7 rounded-locus-xs border px-2 text-[11px] font-medium transition',
+              p.kokoroEnabled
+                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]',
+            )}
+          >
+            {p.kokoroEnabled ? 'Kokoro AI (On)' : 'Kokoro AI (Off)'}
           </button>
         </div>
       </div>
-    </section>
+
+      {/* Action Buttons */}
+      <div className="flex w-full flex-wrap items-center justify-center gap-1.5 pt-1">
+        <button
+          type="button"
+          onClick={() => setMuted((m) => !m)}
+          aria-pressed={muted}
+          className={cn(
+            'inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs font-medium transition',
+            muted
+              ? 'border-rose-500/40 bg-rose-500/15 text-rose-500'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-primary)]',
+          )}
+        >
+          {muted ? <MicOff size={13} /> : <Mic size={13} />}
+          {muted ? 'Unmute' : 'Mute'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPtt((v) => !v)}
+          className="inline-flex h-8 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        >
+          {ptt ? 'Push-to-talk' : 'Hands-free'}
+        </button>
+
+        {ptt && (
+          <button
+            type="button"
+            onPointerDown={() => setHeld(true)}
+            onPointerUp={() => setHeld(false)}
+            onPointerLeave={() => setHeld(false)}
+            className="inline-flex h-8 items-center rounded-full bg-[var(--accent-primary)] px-3 text-xs font-semibold text-white"
+          >
+            Hold to Speak
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setCaptions((c) => !c)}
+          aria-pressed={captions}
+          className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-xs font-medium text-[var(--text-secondary)]"
+        >
+          <Volume2 size={12} />
+          {captions ? 'CC On' : 'CC Off'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleManualSend}
+          disabled={transcribing}
+          className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-primary)] disabled:opacity-40"
+        >
+          <Send size={12} />
+          Send
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            releaseAllMicHardware();
+            props.end();
+          }}
+          className="inline-flex h-8 items-center gap-1 rounded-full bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700"
+        >
+          <PhoneOff size={12} />
+          End
+        </button>
+      </div>
+    </div>
   );
 }

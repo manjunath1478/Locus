@@ -418,7 +418,7 @@ export function CassetteJCardTracklist({
                         disabled={idx === 0}
                         onClick={() => onMoveTrack(idx, idx - 1)}
                         aria-label={`Move ${track.title} up`}
-                        className="hidden h-7 w-7 items-center justify-center rounded-locus-sm text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-25 sm:flex"
+                        className="hidden h-7 w-7 items-center justify-center rounded-locus-sm text-[var(--text-muted)] opacity-100 sm:opacity-0 transition sm:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-25 sm:flex"
                       >
                         <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -427,7 +427,7 @@ export function CassetteJCardTracklist({
                         disabled={idx >= tracks.length - 1}
                         onClick={() => onMoveTrack(idx, idx + 1)}
                         aria-label={`Move ${track.title} down`}
-                        className="hidden h-7 w-7 items-center justify-center rounded-locus-sm text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-25 sm:flex"
+                        className="hidden h-7 w-7 items-center justify-center rounded-locus-sm text-[var(--text-muted)] opacity-100 sm:opacity-0 transition sm:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-25 sm:flex"
                       >
                         <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>

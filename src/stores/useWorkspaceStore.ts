@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 import { useThemeStore } from '@/stores/useThemeStore';
 import type { ThemeId, Workspace } from '@/types/database';
@@ -202,7 +203,7 @@ function loadCachedWorkspaces(): PersistedWorkspaceState | null {
     return null;
   }
   try {
-    const raw = window.localStorage.getItem(WORKSPACES_STORAGE_KEY);
+    const raw = debouncedStorage.getItem(WORKSPACES_STORAGE_KEY) as string | null;
     const parsed = safeJsonParse<PersistedWorkspaceState | null>(raw, null);
     return validateCachedWorkspaces(parsed);
   } catch {
@@ -214,11 +215,7 @@ function saveCachedWorkspaces(state: PersistedWorkspaceState): void {
   if (typeof window === 'undefined') {
     return;
   }
-  try {
-    window.localStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage restrictions
-  }
+  debouncedStorage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(state));
 }
 
 export interface WorkspaceState {

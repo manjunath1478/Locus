@@ -1,6 +1,7 @@
 import { toPhoneticTtsText } from '@/lib/lumi/phoneticTts';
 import { speakWithPiperPack, stopPiperAudio } from '@/lib/lumi/piperVoiceEngine';
 import { speakWithSarvam, stopSarvamAudio } from '@/lib/lumi/sarvamTts';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   getVoiceLanguageMeta,
   useLumiPreferencesStore,
@@ -54,12 +55,118 @@ export function sentences(push: (s: string) => void) {
 }
 
 let audioController = new AbortController();
+let kokoroWorker: Worker | null = null;
+let kokoroReqId = 0;
+let kokoroAudioCtx: AudioContext | null = null;
+let kokoroSource: AudioBufferSourceNode | null = null;
+
+function stopKokoroAudio() {
+  try {
+    kokoroSource?.stop();
+  } catch {
+    // ignore already stopped
+  }
+  kokoroSource = null;
+}
+
+async function speakWithKokoro(
+  text: string,
+  rate: number,
+  signal: AbortSignal,
+  onEngine?: (name: string) => void,
+): Promise<boolean> {
+  if (typeof Worker === 'undefined' || signal.aborted) return false;
+  try {
+    if (!kokoroWorker) {
+      kokoroWorker = new Worker(
+        new URL('../../workers/kokoroTts.worker.ts', import.meta.url),
+        { type: 'module' },
+      );
+    }
+    const id = ++kokoroReqId;
+    const worker = kokoroWorker;
+    const payload = await new Promise<{ audio: Float32Array; sampling_rate: number }>(
+      (resolve, reject) => {
+        const onMsg = (ev: MessageEvent) => {
+          const d = ev.data as {
+            type?: string;
+            id?: number;
+            audio?: Float32Array;
+            sampling_rate?: number;
+            message?: string;
+          };
+          if (d.type === 'audio' && d.id === id && d.audio) {
+            cleanup();
+            resolve({ audio: d.audio, sampling_rate: d.sampling_rate || 24000 });
+          } else if (d.type === 'error' && d.id === id) {
+            cleanup();
+            reject(new Error(d.message || 'Kokoro error'));
+          }
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(new Error('aborted'));
+        };
+        const cleanup = () => {
+          worker.removeEventListener('message', onMsg);
+          signal.removeEventListener('abort', onAbort);
+        };
+        worker.addEventListener('message', onMsg);
+        signal.addEventListener('abort', onAbort, { once: true });
+        worker.postMessage({ type: 'speak', id, text, voice: 'af_heart' });
+      },
+    );
+    if (signal.aborted) return false;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!kokoroAudioCtx) kokoroAudioCtx = new Ctx();
+    if (kokoroAudioCtx.state === 'suspended') await kokoroAudioCtx.resume();
+    const buffer = kokoroAudioCtx.createBuffer(
+      1,
+      payload.audio.length,
+      payload.sampling_rate,
+    );
+    buffer.copyToChannel(new Float32Array(payload.audio), 0);
+    const src = kokoroAudioCtx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = Math.max(0.9, Math.min(1.5, rate));
+    src.connect(kokoroAudioCtx.destination);
+    kokoroSource = src;
+    onEngine?.('Kokoro AI');
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        if (kokoroSource === src) kokoroSource = null;
+        resolve();
+      };
+      src.onended = finish;
+      signal.addEventListener(
+        'abort',
+        () => {
+          try {
+            src.stop();
+          } catch {
+            // ignore
+          }
+          finish();
+        },
+        { once: true },
+      );
+      src.start();
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function cancelVoice(controller?: AbortController | null) {
   controller?.abort();
   audioController.abort();
   audioController = new AbortController();
   stopSarvamAudio();
   stopPiperAudio();
+  stopKokoroAudio();
   if (typeof window !== 'undefined') {
     window.speechSynthesis?.cancel();
   }
@@ -167,7 +274,7 @@ export function speak(text: string, rate = 1.05, nameOrUri = '', targetLocale = 
   u.voice =
     allVoices.find((v) => v.voiceURI === nameOrUri || v.name === nameOrUri) ?? ranked[0] ?? null;
   u.lang = u.voice?.lang || targetLocale;
-  u.rate = Math.max(0.9, Math.min(1.35, rate));
+  u.rate = Math.max(0.9, Math.min(1.5, rate));
   synth.speak(u);
 }
 
@@ -228,6 +335,14 @@ export async function speakCascade(
     onEnd?.();
     return 'none' as const;
   };
+  if (prefs.kokoroEnabled && langKey === 'en') {
+    const ok = await speakWithKokoro(cleanDisplay, rate, signal, options.onEngine);
+    if (signal.aborted) return 'none';
+    if (ok) {
+      onEnd?.();
+      return 'piper';
+    }
+  }
   if (engine === 'Auto' || engine === 'Sarvam') {
     const ok = await speakWithSarvam(cleanPhonetic || cleanDisplay, langKey, rate, signal, () =>
       options.onEngine?.('Sarvam'),
@@ -282,16 +397,30 @@ export async function speakCascade(
   const u = new SpeechSynthesisUtterance(textToSpeak);
   u.voice = chosenVoice;
   u.lang = chosenVoice?.lang || (chosenIsTargetIndic ? meta.ttsLocale : meta.fallbackLocale);
-  u.rate = Math.max(0.9, Math.min(1.35, rate));
+  u.rate = Math.max(0.9, Math.min(1.5, rate));
   await new Promise<void>((resolve) => {
-    signal.addEventListener('abort', () => resolve(), { once: true });
-    u.onstart = () => options.onEngine?.('Browser');
-    u.onend = () => resolve();
-    u.onerror = () => {
-      if (!signal.aborted) options.onNotice?.('Browser speech failed. Try a different voice.');
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(safetyTimer);
       resolve();
     };
-    synth.speak(u);
+    const maxWaitMs = Math.max(8000, Math.min(45000, textToSpeak.length * 140));
+    const safetyTimer = setTimeout(finish, maxWaitMs);
+    signal.addEventListener('abort', finish, { once: true });
+    u.onstart = () => options.onEngine?.('Browser');
+    u.onend = finish;
+    u.onerror = () => {
+      if (!signal.aborted) options.onNotice?.('Browser speech failed. Try a different voice.');
+      finish();
+    };
+    try {
+      if (synth.paused) synth.resume?.();
+      synth.speak(u);
+    } catch {
+      finish();
+    }
   });
   if (!signal.aborted) onEnd?.();
   return 'native';
@@ -319,6 +448,111 @@ export function speakLocalized(
   });
 }
 
+export function pickSupportedRecorderMimeType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return undefined;
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4;codecs=mp4a.40.2',
+    'audio/mp4',
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type));
+}
+
+export async function transcribeWithSarvam(
+  audioBlob: Blob,
+  langKey: LumiVoiceLanguageId,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; transcript: string; languageCode?: string; error?: string }> {
+  if (typeof window === 'undefined' || !isSupabaseConfigured) {
+    return { ok: false, transcript: '', error: 'Cloud STT is not configured.' };
+  }
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const url = env?.VITE_SUPABASE_URL?.trim().replace(/\/$/, '') ?? '';
+  const anonKey = env?.VITE_SUPABASE_ANON_KEY?.trim() ?? '';
+  if (!url || !anonKey) {
+    return { ok: false, transcript: '', error: 'Supabase configuration missing.' };
+  }
+
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) {
+      return { ok: false, transcript: '', error: 'Sign in required for Sarvam STT.' };
+    }
+
+    const meta = getVoiceLanguageMeta(langKey);
+    const form = new FormData();
+    const ext = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
+    form.append('file', audioBlob, `voice.${ext}`);
+    form.append('language_code', meta.ttsLocale);
+
+    const resp = await fetch(`${url}/functions/v1/stt-proxy`, {
+      method: 'POST',
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
+        : AbortSignal.timeout(15000),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: anonKey,
+      },
+      body: form,
+    });
+
+    const json = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      transcript?: string;
+      language_code?: string;
+      error?: string;
+      reason?: string;
+    } | null;
+
+    if (!resp.ok || !json?.ok) {
+      return {
+        ok: false,
+        transcript: '',
+        error: json?.error || json?.reason || `STT failed (${resp.status})`,
+      };
+    }
+
+    return {
+      ok: true,
+      transcript: (json.transcript ?? '').trim(),
+      languageCode: json.language_code,
+    };
+  } catch (err) {
+    if (signal?.aborted) {
+      return { ok: false, transcript: '' };
+    }
+    return {
+      ok: false,
+      transcript: '',
+      error: err instanceof Error ? err.message : 'STT request failed.',
+    };
+  }
+}
+
+export function isBrowserSpeechRecognitionAvailable(): boolean {
+  if (typeof window === 'undefined') return false;
+  const api = window as unknown as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return Boolean(api.SpeechRecognition || api.webkitSpeechRecognition);
+}
+
+export async function hasSarvamCloudSttAccess(): Promise<boolean> {
+  if (typeof window === 'undefined' || !isSupabaseConfigured) return false;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return Boolean(data.session?.access_token);
+  } catch {
+    return false;
+  }
+}
+
 export function listen(
   locale: string,
   partial: (v: string) => void,
@@ -333,23 +567,130 @@ export function listen(
     webkitSpeechRecognition?: new () => any;
   };
   const Recognition = api.SpeechRecognition || api.webkitSpeechRecognition;
+
+  // Universal fallback: single-stream MediaRecorder -> Sarvam stt-proxy
   if (!Recognition) {
-    fail('Speech recognition unavailable. Try Chrome or Edge.');
-    return () => {};
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      fail('Microphone recording unavailable in this browser.');
+      return () => {};
+    }
+    let stopped = false;
+    let stream: MediaStream | undefined;
+    let ctx: AudioContext | undefined;
+    let recorder: MediaRecorder | undefined;
+    let frame = 0;
+    let maxTimer = 0;
+    const abortCtrl = new AbortController();
+    const chunks: BlobPart[] = [];
+
+    const cleanup = () => {
+      stopped = true;
+      clearTimeout(maxTimer);
+      cancelAnimationFrame(frame);
+      abortCtrl.abort();
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stream?.getTracks().forEach((t) => t.stop());
+      void ctx?.close();
+    };
+
+    const langKey: LumiVoiceLanguageId = locale.toLowerCase().startsWith('hi')
+      ? 'hi'
+      : locale.toLowerCase().startsWith('kn')
+        ? 'kn'
+        : 'en';
+
+    void navigator.mediaDevices
+      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .then((s) => {
+        if (stopped) {
+          s.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stream = s;
+        ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx.createMediaStreamSource(s).connect(analyser);
+        const samples = new Float32Array(analyser.fftSize);
+
+        const mimeType = pickSupportedRecorderMimeType();
+        recorder = new MediaRecorder(s, mimeType ? { mimeType } : undefined);
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        recorder.onstop = () => {
+          const blob = new Blob(chunks, { type: mimeType || recorder?.mimeType || 'audio/webm' });
+          stream?.getTracks().forEach((t) => t.stop());
+          void ctx?.close();
+          if (stopped && blob.size === 0) return;
+          partial('Transcribing…');
+          void transcribeWithSarvam(blob, langKey, abortCtrl.signal).then((res) => {
+            if (res.ok && res.transcript) done(res.transcript);
+            else if (res.error) fail(res.error);
+            else done('');
+          });
+        };
+        recorder.start(250);
+        partial('Listening…');
+
+        let heardSpeech = false;
+        let lastSpeechAt = performance.now();
+        let floor = 0.008;
+
+        const tick = (now: number) => {
+          if (stopped) return;
+          analyser.getFloatTimeDomainData(samples);
+          const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+          level(Math.min(1, rms * 7));
+          if (rms < 0.025) floor = 0.96 * floor + 0.04 * rms;
+          if (rms > Math.max(0.024, floor * 3.2)) {
+            heardSpeech = true;
+            lastSpeechAt = now;
+          } else if (!durationMs && heardSpeech && now - lastSpeechAt >= endpointSilenceMs) {
+            stopped = true;
+            cancelAnimationFrame(frame);
+            if (recorder && recorder.state !== 'inactive') recorder.stop();
+            return;
+          }
+          frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+
+        if (durationMs) {
+          maxTimer = window.setTimeout(() => {
+            if (!stopped && recorder && recorder.state !== 'inactive') {
+              stopped = true;
+              cancelAnimationFrame(frame);
+              recorder.stop();
+            }
+          }, durationMs);
+        }
+      })
+      .catch((e) => {
+        if (!stopped) fail('Microphone unavailable · ' + (e instanceof Error ? e.message : String(e)));
+      });
+
+    return cleanup;
   }
+
   const rec = new Recognition();
   let stopped = false,
     value = '',
-    timer = 0,
-    frame = 0,
-    stream: MediaStream | undefined,
-    ctx: AudioContext | undefined;
+    timer: ReturnType<typeof setTimeout> | undefined;
   function release() {
     stopped = true;
     clearTimeout(timer);
-    cancelAnimationFrame(frame);
-    stream?.getTracks().forEach((t) => t.stop());
-    void ctx?.close();
+    level(0);
   }
   rec.lang = locale;
   rec.interimResults = true;
@@ -360,12 +701,17 @@ export function listen(
       .join(' ')
       .trim();
     partial(value);
+    level(0.45 + Math.random() * 0.35);
     if (!durationMs) {
       clearTimeout(timer);
-      timer = window.setTimeout(() => {
+      timer = setTimeout(() => {
         if (stopped) return;
         release();
-        rec.abort();
+        try {
+          rec.abort();
+        } catch {
+          // ignore
+        }
         done(value);
       }, endpointSilenceMs);
     }
@@ -384,27 +730,16 @@ export function listen(
   };
   try {
     rec.start();
-    if (durationMs) timer = window.setTimeout(() => rec.stop(), durationMs);
-    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) navigator.mediaDevices
-      ?.getUserMedia({ audio: true })
-      .then((s) => {
-        if (stopped) {
-          s.getTracks().forEach((t) => t.stop());
-          return;
+    partial('Listening…');
+    if (durationMs) {
+      timer = setTimeout(() => {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
         }
-        stream = s;
-        ctx = new AudioContext();
-        const analyser = ctx.createAnalyser();
-        ctx.createMediaStreamSource(s).connect(analyser);
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        function tick() {
-          analyser.getByteFrequencyData(data);
-          level(Math.min(1, data.reduce((a, b) => a + b, 0) / data.length / 65));
-          frame = requestAnimationFrame(tick);
-        }
-        tick();
-      })
-      .catch(() => {});
+      }, durationMs);
+    }
   } catch {
     release();
     fail('Microphone unavailable');
@@ -412,7 +747,11 @@ export function listen(
   return () => {
     if (!stopped) {
       release();
-      rec.abort();
+      try {
+        rec.abort();
+      } catch {
+        // ignore
+      }
     }
   };
 }

@@ -1,4 +1,8 @@
-import {askLumiWithContext,sendSnippetToNote} from '@/lib/stageContextBridge'
+import { askLumiWithContext, sendSnippetToNote } from '@/lib/stageContextBridge';
+import {
+  sendPdfSnippetToFlashcard,
+  sendPdfSnippetToStickyWall,
+} from '@/lib/ecosystem/bridge';
 import {
   useCallback,
   useEffect,
@@ -35,6 +39,7 @@ import {
   PanelRight,
   PenTool,
   PictureInPicture2,
+  Pin,
   Plus,
   Printer,
   RotateCcw,
@@ -798,7 +803,7 @@ export function PdfStudio({
   }
   function clearSelection(){window.getSelection()?.removeAllRanges();setTextSelection(null)}
   function handleAskAiSelection(){if(textSelection){askAi(textSelection.text,textSelection.pageNumber);clearSelection()}}
-  async function studyAction(kind:'flashcards'|'formulas'|'revision'){
+  async function studyAction(kind:'flashcards'|'formulas'|'revision'|'sticky'){
     if(!textSelection||!focusedMaterial)return
     const {pageNumber,text}=textSelection
     const source=focusedMaterial.title+' · p. '+pageNumber
@@ -806,14 +811,27 @@ export function PdfStudio({
     try{
       if(kind==='revision')await sendPdfToRevisionQueue({material:focusedMaterial,pageNumber,excerpt:text,activeWorkspaceId,priority:'high'})
       else if(kind==='flashcards'){
-        const card={id,deck:cleanFocusedTitle.slice(0,32),front:'From '+focusedMaterial.title+' (p. '+pageNumber+'): '+text.slice(0,85)+(text.length>85?'…':''),back:text,confidence:'new'}
-        await updateTargetWorkspaceCollectionPayload('flashcards',activeWorkspaceId,{cards:[] as typeof card[]},existing=>({...existing,cards:[card,...existing.cards??[]]}))
+        await sendPdfSnippetToFlashcard({
+          workspaceId: activeWorkspaceId,
+          docId: focusedMaterial.id,
+          docTitle: cleanFocusedTitle,
+          pageNum: pageNumber,
+          snippet: text,
+        });
+      }else if(kind==='sticky'){
+        await sendPdfSnippetToStickyWall({
+          workspaceId: activeWorkspaceId,
+          docId: focusedMaterial.id,
+          docTitle: cleanFocusedTitle,
+          pageNum: pageNumber,
+          snippet: text,
+        });
       }else{
         const formula={id,subject:cleanFocusedTitle,title:source,expression:text,note:source}
         await updateTargetWorkspaceCollectionPayload('formulas',activeWorkspaceId,{formulas:[] as typeof formula[]},existing=>({...existing,formulas:[formula,...existing.formulas??[]]}))
       }
       clearSelection()
-      showToast(kind==='revision'?'Added page '+pageNumber+' to revision':kind==='formulas'?'Saved to Formula Sheets':'Flashcard saved')
+      showToast(kind==='revision'?'Added page '+pageNumber+' to revision':kind==='formulas'?'Saved to Formula Sheets':kind==='sticky'?'Pinned to Sticky Wall':'Flashcard saved')
     }catch{showToast('Could not save selection. Please retry.')}
   }
 
@@ -2618,6 +2636,16 @@ export function PdfStudio({
 
           <button
             type="button"
+            data-testid="pdf-sel-sticky"
+            onClick={() => void studyAction('sticky')}
+            className="inline-flex h-8 items-center gap-1 rounded-locus-sm px-2 text-xs font-medium hover:bg-[var(--bg-surface-hover)]"
+          >
+            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Sticky Wall</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="pdf-sel-notes"
             onClick={() => void handleSendSelectionToNotes()}
             className="inline-flex h-8 items-center gap-1 rounded-locus-sm px-2 text-xs font-medium hover:bg-[var(--bg-surface-hover)]"
@@ -2644,7 +2672,7 @@ export function PdfStudio({
           role="dialog"
           aria-label="Snip actions"
           data-testid="pdf-snip-popover"
-          className="fixed right-4 bottom-20 z-50 w-72 overflow-hidden rounded-locus-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-2xl backdrop-blur-xl"
+          className="fixed right-4 bottom-20 z-50 w-72 max-w-[calc(100vw-24px)] overflow-hidden rounded-locus-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-2xl backdrop-blur-xl"
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="font-mono text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">

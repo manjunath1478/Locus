@@ -138,6 +138,13 @@ function resolveManualChunk(id: string): string | undefined {
   }
 
   if (id.includes('/node_modules/tesseract.js/')) return 'vendor-ocr';
+  if (id.includes('/node_modules/@excalidraw/')) return 'vendor-excalidraw';
+  if (id.includes('/node_modules/jszip/')) return 'vendor-jszip';
+  if (id.includes('/node_modules/livecodes/')) return 'vendor-livecodes';
+  if (id.includes('/node_modules/mammoth/') || id.includes('/node_modules/pdf-lib/')) return 'vendor-docs';
+  if (id.includes('/node_modules/onnxruntime-web/') || id.includes('/node_modules/espeak-phonemizer/')) return 'vendor-tts';
+  if (id.includes('/node_modules/@tiptap/') || id.includes('/node_modules/prosemirror')) return 'vendor-tiptap';
+  if (id.includes('/node_modules/@videojs/')) return 'vendor-videojs';
   if (id.includes('/node_modules/@mermaid-js/')) return 'vendor-mermaid-core';
   if (id.includes('/node_modules/mermaid/dist/chunks/')) return 'vendor-mermaid-diagrams';
   if (id.includes('/node_modules/mermaid/')) return 'vendor-mermaid';
@@ -213,15 +220,12 @@ export default defineConfig({
       manifestFilename: 'manifest.webmanifest',
       includeAssets: [
         'favicon.ico',
+        'favicon.svg',
         'favicon-16x16.png',
         'favicon-32x32.png',
         'favicon-48x48.png',
         'apple-touch-icon.png',
         'pwa-192x192.png',
-        'pwa-512x512.png',
-        'pwa-maskable-512x512.png',
-        'locus-hero-emblem-512.png',
-        'og-image.png',
       ],
       manifest: {
         id: '/',
@@ -258,10 +262,25 @@ export default defineConfig({
         ],
       },
       injectManifest: {
-        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-        globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff,woff2}', '**/{cafe,chime}-*.wav'],
+        maximumFileSizeToCacheInBytes: 2500 * 1024,
+        globPatterns: [
+          'index.html',
+          'assets/index-*.{js,css}',
+          'assets/vendor-react-*.js',
+          'assets/vendor-motion-*.js',
+          'assets/vendor-dexie-*.js',
+          'assets/commonjs-helpers-*.js',
+          'assets/vite-preload-*.js',
+        ],
         globIgnores: [
           '**/vendor-xyflow*.js',
+          '**/vendor-excalidraw*.js',
+          '**/vendor-jszip*.js',
+          '**/vendor-livecodes*.js',
+          '**/vendor-docs*.js',
+          '**/vendor-tts*.js',
+          '**/vendor-tiptap*.js',
+          '**/vendor-videojs*.js',
           '**/vendor-typescript*.js',
           '**/typescript-*.js',
           '**/vendor-ocr*.js',
@@ -271,9 +290,18 @@ export default defineConfig({
           '**/MonacoCodeEditor*.js',
           '**/vendor-monaco*.js',
           '**/vendor-monaco*.css',
+          '**/vendor-pdf*.js',
+          '**/vendor-charts*.js',
+          '**/PdfStudio*.js',
+          '**/NoteEditor*.js',
           '**/*.worker-*.js',
           '**/vendor-xterm*.js',
           '**/vendor-git*.js',
+          '**/KaTeX_*',
+          '**/Assistant-*',
+          '**/icons/**',
+          '**/audio/**',
+          '**/vad/**',
         ],
       },
       devOptions: {
@@ -285,6 +313,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      'kokoro-js': path.resolve(__dirname, 'node_modules/kokoro-js/dist/kokoro.web.js'),
     },
     dedupe: ['react', 'react-dom'],
   },

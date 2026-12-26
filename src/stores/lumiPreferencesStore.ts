@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 
 export type LumiArchetypeId =
   | 'nova-core'
@@ -233,8 +234,10 @@ export function syncLumiAuraCssVars(auraId: LumiAuraId): void {
 
 export function clampSpeechRate(rate: number): number {
   if (!Number.isFinite(rate)) return 1.05;
-  return Math.max(0.9, Math.min(1.35, Math.round(rate * 100) / 100));
+  return Math.max(0.9, Math.min(1.5, Math.round(rate * 100) / 100));
 }
+
+export type LumiVoiceSttEngine = 'moonshine' | 'browser';
 
 export const companionModes = ['Co-Pilot', 'Motivate', 'Wellbeing', 'Support'] as const;
 export type CompanionMode = (typeof companionModes)[number];
@@ -254,6 +257,8 @@ export interface LumiPreferencesState {
   speechRate: number;
   autoSpeakReplies: boolean;
   studioVoiceEnabled: boolean;
+  voiceSttEngine: LumiVoiceSttEngine;
+  kokoroEnabled: boolean;
   preferredVoiceUri: string;
   preferredVoicesByLang: Partial<Record<LumiVoiceLanguageId, string>>;
 
@@ -266,6 +271,9 @@ export interface LumiPreferencesState {
   setSpeechRate: (rate: number) => void;
   setAutoSpeakReplies: (enabled: boolean) => void;
   setStudioVoiceEnabled: (enabled: boolean) => void;
+  setVoiceSttEngine: (engine: LumiVoiceSttEngine) => void;
+  setKokoroEnabled: (enabled: boolean) => void;
+  setPause: (pause: number) => void;
   setPreferredVoiceUri: (uri: string) => void;
   setPreferredVoiceForLang: (lang: LumiVoiceLanguageId, uri: string) => void;
   resetDefaults: () => void;
@@ -287,6 +295,8 @@ const DEFAULT_PREFS = {
   speechRate: 1.05,
   autoSpeakReplies: false,
   studioVoiceEnabled: true,
+  voiceSttEngine: 'moonshine' as LumiVoiceSttEngine,
+  kokoroEnabled: false,
   preferredVoiceUri: '',
   preferredVoicesByLang: {} as Partial<Record<LumiVoiceLanguageId, string>>,
 };
@@ -307,6 +317,9 @@ export const useLumiPreferencesStore = create<LumiPreferencesState>()(
       setSpeechRate: (rate) => set({ speechRate: clampSpeechRate(rate) }),
       setAutoSpeakReplies: (autoSpeakReplies) => set({ autoSpeakReplies }),
       setStudioVoiceEnabled: (studioVoiceEnabled) => set({ studioVoiceEnabled }),
+      setVoiceSttEngine: (voiceSttEngine) => set({ voiceSttEngine }),
+      setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
+      setPause: (pause) => set({ pause }),
       setPreferredVoiceUri: (preferredVoiceUri) => set({ preferredVoiceUri }),
       setPreferredVoiceForLang: (lang, uri) =>
         set((s) => ({
@@ -319,6 +332,7 @@ export const useLumiPreferencesStore = create<LumiPreferencesState>()(
     }),
     {
       name: 'locus_lumi_preferences_v1',
+      storage: createJSONStorage(() => debouncedStorage),
       onRehydrateStorage: () => (state) => {
         if (state && !LUMI_ARCHETYPES.some((a) => a.id === state.archetype))
           state.archetype =

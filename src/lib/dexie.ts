@@ -219,6 +219,26 @@ export interface CodeStudioWorkspaceRecord {
   updatedAt: number;
 }
 
+export interface AiResponseCacheRecord {
+  cacheKey: string;
+  model: string;
+  tier: 'fast' | 'balanced' | 'deep';
+  text: string;
+  tokensEst: number;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface AiUsageStatsRecord {
+  dateIso: string;
+  requests: number;
+  cacheHits: number;
+  tokensEst: number;
+  lastTier: 'fast' | 'balanced' | 'deep';
+  lastModel: string;
+  updatedAt: number;
+}
+
 class LocusOfflineDatabase extends Dexie {
   aiEmbeddings!: EntityTable<AiEmbedding, 'id'>;
   courseBlueprints!: EntityTable<CourseBlueprint, 'batchId'>;
@@ -244,9 +264,17 @@ class LocusOfflineDatabase extends Dexie {
   code_lab_snapshots!: EntityTable<CodeLabSnapshotRecord, 'id'>;
   local_video_assets!: EntityTable<LocalVideoAssetRecord, 'id'>;
   code_studio_workspaces!: EntityTable<CodeStudioWorkspaceRecord, 'batchId'>;
+  ai_response_cache!: EntityTable<AiResponseCacheRecord, 'cacheKey'>;
+  ai_usage_stats!: EntityTable<AiUsageStatsRecord, 'dateIso'>;
 
   constructor() {
     super('locus_offline_db');
+    this.on('versionchange', () => {
+      this.close();
+    });
+    this.on('blocked', () => {
+      this.close();
+    });
     this.version(1).stores({
       blobs: '&storagePath, mimeType, sizeBytes, cachedAt',
     });
@@ -424,6 +452,10 @@ class LocusOfflineDatabase extends Dexie {
       quoteFeedback: 'hash, status, updatedAt',
       lumiCheckIns: 'id, moodTag, createdAt',
       topicMastery: 'id, batchId, status, nextReviewAt, updatedAt',
+    });
+    this.version(15).stores({
+      ai_response_cache: '&cacheKey, expiresAt, createdAt',
+      ai_usage_stats: '&dateIso, updatedAt',
     });
   }
 }
@@ -1026,6 +1058,197 @@ export async function saveCodeStudioWorkspaceRecord(
   } catch (err) {
     return classifyStorageError(err);
   }
+}
+
+/* =============================================================================
+   AI OPTIMIZATION SHIELD CACHE & USAGE TELEMETRY (IndexedDB — Dexie.js v15)
+   ============================================================================= */
+
+export const AI_USAGE_LOCAL_SNAPSHOT_KEY = 'locus_ai_usage_snapshot_v1';
+
+export interface AiUsageSummary {
+  todayRequests: number;
+  cacheHits: number;
+  totalTokensEst: number;
+  hitRatePct: number;
+  lastTier: 'fast' | 'balanced' | 'deep';
+  lastModel: string;
+  cachedEntryCount: number;
+}
+
+function getTodayDateIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function writeAiUsageSnapshot(summary: AiUsageSummary): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AI_USAGE_LOCAL_SNAPSHOT_KEY, JSON.stringify(summary));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readAiUsageSnapshotSync(): AiUsageSummary {
+  const fallback: AiUsageSummary = {
+    todayRequests: 0,
+    cacheHits: 0,
+    totalTokensEst: 0,
+    hitRatePct: 0,
+    lastTier: 'balanced',
+    lastModel: 'auto',
+    cachedEntryCount: 0,
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(AI_USAGE_LOCAL_SNAPSHOT_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AiUsageSummary>;
+    return {
+      todayRequests: Number(parsed.todayRequests) || 0,
+      cacheHits: Number(parsed.cacheHits) || 0,
+      totalTokensEst: Number(parsed.totalTokensEst) || 0,
+      hitRatePct: Number(parsed.hitRatePct) || 0,
+      lastTier:
+        parsed.lastTier === 'fast' || parsed.lastTier === 'deep'
+          ? parsed.lastTier
+          : 'balanced',
+      lastModel: typeof parsed.lastModel === 'string' && parsed.lastModel ? parsed.lastModel : 'auto',
+      cachedEntryCount: Number(parsed.cachedEntryCount) || 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function getCachedAiResponse(
+  cacheKey: string,
+): Promise<AiResponseCacheRecord | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  try {
+    const hit = await offlineDb.ai_response_cache.get(cacheKey);
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      await offlineDb.ai_response_cache.delete(cacheKey).catch(() => {});
+      return null;
+    }
+    return hit;
+  } catch {
+    return null;
+  }
+}
+
+export async function setCachedAiResponse(
+  record: AiResponseCacheRecord,
+): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    await offlineDb.ai_response_cache.put(record);
+  } catch {
+    // ignore cache write failure
+  }
+}
+
+export async function recordAiUsageTelemetry(input: {
+  cacheHit: boolean;
+  tokensEst: number;
+  tier: 'fast' | 'balanced' | 'deep';
+  model: string;
+}): Promise<void> {
+  const dateIso = getTodayDateIso();
+  const prevSnap = readAiUsageSnapshotSync();
+  const nextSnapReq = prevSnap.todayRequests + 1;
+  const nextSnapHits = prevSnap.cacheHits + (input.cacheHit ? 1 : 0);
+  const nextSnapTokens = prevSnap.totalTokensEst + Math.max(0, Math.round(input.tokensEst));
+
+  if (typeof indexedDB === 'undefined') {
+    writeAiUsageSnapshot({
+      todayRequests: nextSnapReq,
+      cacheHits: nextSnapHits,
+      totalTokensEst: nextSnapTokens,
+      hitRatePct: nextSnapReq > 0 ? Math.round((nextSnapHits / nextSnapReq) * 100) : 0,
+      lastTier: input.tier,
+      lastModel: input.model,
+      cachedEntryCount: prevSnap.cachedEntryCount,
+    });
+    return;
+  }
+
+  try {
+    const existing = await offlineDb.ai_usage_stats.get(dateIso);
+    const requests = (existing?.requests ?? 0) + 1;
+    const cacheHits = (existing?.cacheHits ?? 0) + (input.cacheHit ? 1 : 0);
+    const tokensEst = (existing?.tokensEst ?? 0) + Math.max(0, Math.round(input.tokensEst));
+    const updated: AiUsageStatsRecord = {
+      dateIso,
+      requests,
+      cacheHits,
+      tokensEst,
+      lastTier: input.tier,
+      lastModel: input.model,
+      updatedAt: Date.now(),
+    };
+    await offlineDb.ai_usage_stats.put(updated);
+    const cachedEntryCount = await offlineDb.ai_response_cache.count().catch(() => 0);
+    writeAiUsageSnapshot({
+      todayRequests: requests,
+      cacheHits,
+      totalTokensEst: tokensEst,
+      hitRatePct: requests > 0 ? Math.round((cacheHits / requests) * 100) : 0,
+      lastTier: input.tier,
+      lastModel: input.model,
+      cachedEntryCount,
+    });
+  } catch {
+    // ignore telemetry persistence errors
+  }
+}
+
+export async function getAiUsageSummary(): Promise<AiUsageSummary> {
+  if (typeof indexedDB === 'undefined') return readAiUsageSnapshotSync();
+  try {
+    const dateIso = getTodayDateIso();
+    const row = await offlineDb.ai_usage_stats.get(dateIso);
+    const cachedEntryCount = await offlineDb.ai_response_cache.count().catch(() => 0);
+    const snap = readAiUsageSnapshotSync();
+    const requests = row?.requests ?? snap.todayRequests;
+    const cacheHits = row?.cacheHits ?? snap.cacheHits;
+    const summary: AiUsageSummary = {
+      todayRequests: requests,
+      cacheHits,
+      totalTokensEst: row?.tokensEst ?? snap.totalTokensEst,
+      hitRatePct: requests > 0 ? Math.round((cacheHits / requests) * 100) : 0,
+      lastTier: row?.lastTier ?? snap.lastTier,
+      lastModel: row?.lastModel ?? snap.lastModel,
+      cachedEntryCount,
+    };
+    writeAiUsageSnapshot(summary);
+    return summary;
+  } catch {
+    return readAiUsageSnapshotSync();
+  }
+}
+
+export async function clearAiResponseCache(): Promise<number> {
+  if (typeof indexedDB === 'undefined') return 0;
+  try {
+    const count = await offlineDb.ai_response_cache.count();
+    await offlineDb.ai_response_cache.clear();
+    const snap = readAiUsageSnapshotSync();
+    writeAiUsageSnapshot({ ...snap, cachedEntryCount: 0 });
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+export async function clearAiAndMediaCache(): Promise<void> {
+  await clearAiResponseCache();
+  await clearOfflineCache();
 }
 
 

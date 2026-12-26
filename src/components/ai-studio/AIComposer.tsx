@@ -461,7 +461,7 @@ export function AIComposer({
               )}
 
               {contextItemsOpen && (
-                <div className="liquid-glass absolute bottom-full left-0 z-40 mb-2 max-h-72 w-72 overflow-y-auto rounded-locus-md p-1.5">
+                <div className="liquid-glass absolute bottom-full left-0 z-40 mb-2 max-h-72 w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-locus-md p-1.5">
                   <div className="flex items-center justify-between px-2.5 py-1.5">
                     <span className="text-xs font-semibold text-[var(--text-primary)]">
                       Attach LOCUS context
@@ -563,7 +563,7 @@ export function AIComposer({
               <div
                 role="menu"
                 data-testid="ai-lane-menu"
-                className="liquid-glass absolute bottom-full left-0 z-30 mb-2 w-72 rounded-locus-md p-1.5"
+                className="liquid-glass absolute bottom-full left-0 z-30 mb-2 w-72 max-w-[calc(100vw-24px)] rounded-locus-md p-1.5"
               >
                 {STUDIO_LANE_OPTIONS.map((opt) => {
                   const active = opt.id === lane;

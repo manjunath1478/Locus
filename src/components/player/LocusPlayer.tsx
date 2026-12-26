@@ -634,7 +634,7 @@ function LocusPlayerStage({
         setControlsVisible(false);
         setActivePopover('none');
       }
-    }, 3000);
+    }, 2500);
   }, []);
 
   useEffect(() => {
@@ -670,12 +670,26 @@ function LocusPlayerStage({
   }, [landscapeFallbackActive]);
 
   // Auto-landscape fullscreen + iOS portrait fallback (race-condition free)
+  const pushedFsHistoryRef = useRef(false);
+
   const handleExitFullscreen = useCallback(async () => {
     landscapeFallbackRef.current = false;
     setLandscapeFallbackActive(false);
     setActiveFsPanel(null);
     setIsSidebarFocused(false);
     setFullscreen(false);
+    if (pushedFsHistoryRef.current) {
+      pushedFsHistoryRef.current = false;
+      try {
+        const curState = window.history.state as Record<string, unknown> | null;
+        if (curState && curState.locusPlayerFs) {
+          const { locusPlayerFs: _removed, ...rest } = curState;
+          window.history.replaceState(rest, '', window.location.href);
+        }
+      } catch {
+        // Ignore history restriction
+      }
+    }
     await exitLandscapeFullscreen();
   }, [setFullscreen]);
 
@@ -712,11 +726,35 @@ function LocusPlayerStage({
         setLandscapeFallbackActive(true);
         setFullscreen(true);
         scheduleControlsHide();
+        if (!pushedFsHistoryRef.current) {
+          try {
+            window.history.pushState(
+              { ...(window.history.state ?? {}), locusPlayerFs: true },
+              '',
+              window.location.href,
+            );
+            pushedFsHistoryRef.current = true;
+          } catch {
+            // Ignore
+          }
+        }
       } else if (outcome.entered) {
         landscapeFallbackRef.current = false;
         setLandscapeFallbackActive(false);
         setFullscreen(true);
         scheduleControlsHide();
+        if (!pushedFsHistoryRef.current) {
+          try {
+            window.history.pushState(
+              { ...(window.history.state ?? {}), locusPlayerFs: true },
+              '',
+              window.location.href,
+            );
+            pushedFsHistoryRef.current = true;
+          } catch {
+            // Ignore
+          }
+        }
       }
     } finally {
       window.setTimeout(() => {
@@ -734,6 +772,7 @@ function LocusPlayerStage({
       if (!activeEl) {
         unlockScreenOrientation();
         if (!landscapeFallbackRef.current) {
+          pushedFsHistoryRef.current = false;
           setFullscreen(false);
           setActiveFsPanel(null);
           setIsSidebarFocused(false);
@@ -742,13 +781,25 @@ function LocusPlayerStage({
         setFullscreen(true);
       }
     };
+    const onPopState = () => {
+      if (
+        landscapeFallbackRef.current ||
+        usePlayerStore.getState().isFullscreen ||
+        Boolean(getActiveFullscreenElement())
+      ) {
+        pushedFsHistoryRef.current = false;
+        void handleExitFullscreen();
+      }
+    };
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
+    window.addEventListener('popstate', onPopState);
     return () => {
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('webkitfullscreenchange', onFsChange);
+      window.removeEventListener('popstate', onPopState);
     };
-  }, [setFullscreen]);
+  }, [handleExitFullscreen, setFullscreen]);
 
   const isInFullscreenMode = isFullscreen || landscapeFallbackActive;
 
@@ -818,7 +869,11 @@ function LocusPlayerStage({
       if (!action) return;
 
       if (action.type === 'escapeFullscreen') {
-        if (landscapeFallbackRef.current) {
+        if (
+          landscapeFallbackRef.current ||
+          usePlayerStore.getState().isFullscreen ||
+          Boolean(getActiveFullscreenElement())
+        ) {
           event.preventDefault();
           if (activeFsPanel !== null) {
             setActiveFsPanel(null);
@@ -1189,7 +1244,7 @@ function LocusPlayerStage({
               scheduleControlsHide();
             }}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-locus-sm text-white transition hover:bg-white/15 active:scale-95"
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-locus-sm text-white transition hover:bg-white/15 active:scale-95 sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0"
           >
             {isPlaying ? (
               <Pause className="h-4 w-4" aria-hidden="true" />
@@ -1231,7 +1286,7 @@ function LocusPlayerStage({
               }}
               title="Back 10s (J)"
               aria-label="Skip back 10 seconds"
-              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-locus-sm text-white/85 transition hover:bg-white/15 hover:text-white active:scale-95 sm:w-8"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-locus-sm text-white/85 transition hover:bg-white/15 hover:text-white active:scale-95 sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1248,7 +1303,7 @@ function LocusPlayerStage({
               }}
               title="Forward 10s (L)"
               aria-label="Skip forward 10 seconds"
-              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-locus-sm text-white/85 transition hover:bg-white/15 hover:text-white active:scale-95 sm:w-8"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-locus-sm text-white/85 transition hover:bg-white/15 hover:text-white active:scale-95 sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0"
             >
               <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1369,7 +1424,7 @@ function LocusPlayerStage({
               aria-label="Playback speed"
               title="Playback Speed (< / >)"
               className={cn(
-                'flex h-8 items-center justify-center rounded-locus-sm px-2 font-mono text-[11px] font-semibold transition active:scale-95',
+                'flex min-h-[44px] min-w-[44px] items-center justify-center rounded-locus-sm px-2 font-mono text-[11px] font-semibold transition active:scale-95 sm:h-8 sm:min-h-0 sm:min-w-0',
                 activePopover === 'speed'
                   ? 'bg-white/20 text-white'
                   : 'text-white/95 hover:bg-white/15',
@@ -1494,7 +1549,7 @@ function LocusPlayerStage({
               title="Study Tools & Player Options"
               aria-label="Study tools"
               className={cn(
-                'cq-player-compact-tools h-8 w-8 items-center justify-center rounded-locus-sm transition active:scale-95',
+                'cq-player-compact-tools min-h-[44px] min-w-[44px] items-center justify-center rounded-locus-sm transition active:scale-95 sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0',
                 activePopover === 'tools' || activePopover === 'settings'
                   ? 'bg-white/20 text-white'
                   : 'text-white/85 hover:bg-white/15 hover:text-white',
@@ -1558,11 +1613,26 @@ function LocusPlayerStage({
 
                   <button
                     type="button"
+                    data-testid="mobile-player-share-btn"
+                    onClick={() => {
+                      setActivePopover('none');
+                      void handleShareLecture();
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-locus-sm px-2.5 py-2 text-left text-white/90 transition hover:bg-white/12 sm:min-h-0"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Share2 className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
+                      <span>Share Timestamp</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       setActivePopover('none');
                       handleToggleCaptions();
                     }}
-                    className="flex w-full items-center justify-between rounded-locus-sm px-2.5 py-2 text-left text-white/90 transition hover:bg-white/12"
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-locus-sm px-2.5 py-2 text-left text-white/90 transition hover:bg-white/12 sm:min-h-0"
                   >
                     <span className="inline-flex items-center gap-2">
                       <Subtitles className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
@@ -1907,7 +1977,7 @@ function LocusPlayerStage({
             }}
             title="Fullscreen (F)"
             aria-label="Toggle fullscreen"
-            className="flex h-8 w-8 items-center justify-center rounded-locus-sm text-white/95 transition hover:bg-white/15 active:scale-95"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-locus-sm text-white/95 transition hover:bg-white/15 active:scale-95 sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0"
           >
             {isFullscreen || landscapeFallbackActive ? (
               <Minimize2 className="h-4 w-4" aria-hidden="true" />
@@ -2092,26 +2162,41 @@ function LocusPlayerStage({
             <div
               data-testid="player-paused-overlay"
               onClick={() => play()}
-              className="absolute inset-0 z-15 flex cursor-pointer flex-col items-center justify-center gap-2 bg-black/48 backdrop-blur-[2px] transition-opacity duration-200"
+              className="absolute inset-0 z-[15] flex cursor-pointer flex-col items-center justify-center gap-3 bg-black/45 backdrop-blur-[2px] transition-opacity duration-200"
             >
-              <button
-                type="button"
-                data-testid="paused-resume-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  play();
-                }}
-                aria-label="Resume lecture (Press H to hide)"
-                title="Resume lecture (Space / K, or H to hide veil)"
-                className={cn(
-                  'pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full bg-black/75 text-white ring-1 ring-white/25 shadow-lg backdrop-blur-md transition-all duration-300 hover:scale-105 hover:bg-black/90 hover:opacity-100 active:scale-95',
-                  pausedPillFaded ? 'opacity-75' : 'opacity-100',
-                )}
-              >
-                <Play className="ml-0.5 h-6 w-6 fill-current" aria-hidden="true" />
-              </button>
-              <span className="rounded-full bg-black/60 px-2.5 py-0.5 text-[11px] font-medium text-white/85">
-                Paused · Click or press Space to resume
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="paused-resume-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    play();
+                  }}
+                  aria-label="Resume lecture (Press H to hide)"
+                  title="Resume lecture (Space / K, or H to hide veil)"
+                  className={cn(
+                    'pointer-events-auto inline-flex h-12 items-center gap-2 rounded-full bg-black/80 px-5 text-xs font-semibold text-white ring-1 ring-white/25 shadow-lg backdrop-blur-md transition-all duration-300 hover:scale-105 hover:bg-black/95 active:scale-95',
+                    pausedPillFaded ? 'opacity-75' : 'opacity-100',
+                  )}
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  <span>Resume</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="paused-add-note-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPinNote(usePlayerStore.getState().currentTime);
+                  }}
+                  className="pointer-events-auto inline-flex h-12 items-center gap-1.5 rounded-full border border-white/25 bg-black/75 px-4 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-white/20 active:scale-95"
+                >
+                  <StickyNote className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span>+ Note @ {formatTimestamp(Math.floor(usePlayerStore.getState().currentTime))}</span>
+                </button>
+              </div>
+              <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-white/80">
+                Click or press Space to resume
               </span>
             </div>
           ) : null}
@@ -2132,7 +2217,7 @@ function LocusPlayerStage({
           {!hasStarted && !isNativeYouTube ? (
             <div
               data-testid="player-thumbnail-facade"
-              className="course-art absolute inset-0 z-20 flex flex-col items-center justify-center bg-black"
+              className="course-art absolute inset-0 z-[18] flex flex-col items-center justify-center bg-black"
             >
               {video.source_type === 'youtube' && video.youtube_id && (
                 <LecturePoster key={video.youtube_id} youtubeId={video.youtube_id} title={video.title} />
@@ -2370,19 +2455,24 @@ function LocusPlayerStage({
             </div>
           ) : null}
 
-          {/* Top Overlay: Lecture Title, Unboxed Batch/Subject Metadata, Share Button, A-B Loop & Fullscreen Actions (auto-hides during playback) */}
+          {/* Top Overlay: Lecture Title, Unboxed Batch/Subject Metadata, Share Button, A-B Loop & Fullscreen Actions (auto-hides during playback in fullscreen; always click-safe on inline stage) */}
           <div
             data-testid="player-top-overlay"
             className={cn(
-              'absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 bg-gradient-to-b from-black/82 via-black/42 to-transparent px-3 pt-3 pb-7 transition-opacity duration-200 sm:px-4',
-              controlsVisible || (isInFullscreenMode && !hasStarted)
+              'pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 bg-gradient-to-b from-black/82 via-black/42 to-transparent px-3 pt-3 pb-7 transition-opacity duration-200 sm:px-4',
+              controlsVisible || !isInFullscreenMode || !hasStarted
                 ? 'opacity-100'
-                : 'pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
+                : 'opacity-0 has-[:focus-visible]:opacity-100',
             )}
           >
-            <div className="min-w-0 flex-1">
+            <div className="pointer-events-none min-w-0 flex-1">
               {!isNativeYouTube ? (
-                <div className="flex min-w-0 flex-col gap-0.5">
+                <div
+                  className={cn(
+                    'flex min-w-0 flex-col gap-0.5 transition-opacity duration-200',
+                    controlsVisible || !hasStarted ? 'opacity-100' : 'opacity-0',
+                  )}
+                >
                   <p className="truncate text-xs font-semibold text-white sm:text-sm">
                     {video.title}
                   </p>
@@ -2406,7 +2496,7 @@ function LocusPlayerStage({
                 {abLoop.a !== null ? (
                   <div
                     data-testid="ab-loop-pill"
-                    className="inline-flex items-center gap-1.5 rounded-locus-sm border border-[var(--accent-border)] bg-black/80 px-2.5 py-1 font-mono text-[11px] text-white backdrop-blur-md"
+                    className="pointer-events-auto inline-flex items-center gap-1.5 rounded-locus-sm border border-[var(--accent-border)] bg-black/80 px-2.5 py-1 font-mono text-[11px] text-white backdrop-blur-md"
                   >
                     <Repeat
                       className="h-3 w-3 text-[var(--accent-primary)]"
@@ -2418,7 +2508,11 @@ function LocusPlayerStage({
                     </span>
                     <button
                       type="button"
-                      onClick={clearAbLoop}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        clearAbLoop();
+                      }}
                       aria-label="Clear A-B loop"
                       className="ml-1 text-white/70 hover:text-white"
                     >
@@ -2436,7 +2530,14 @@ function LocusPlayerStage({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              className={cn(
+                'pointer-events-none flex shrink-0 items-center gap-1.5',
+                !controlsVisible && isInFullscreenMode && hasStarted
+                  ? 'has-[:focus-visible]:[&>button]:pointer-events-auto [&>button]:pointer-events-none'
+                  : '[&>button]:pointer-events-auto',
+              )}
+            >
               {!isNativeYouTube ? (
                 <>
                   <button
@@ -2450,7 +2551,7 @@ function LocusPlayerStage({
                     }}
                     aria-label={captionsEnabled ? 'Disable captions' : 'Enable captions'}
                     className={cn(
-                      'inline-flex h-8 items-center gap-1 rounded-locus-sm border px-2 font-mono text-[11px] font-semibold backdrop-blur-md transition md:hidden',
+                      'relative z-20 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-locus-sm border px-2 font-mono text-[11px] font-semibold backdrop-blur-md transition sm:h-8 sm:min-h-0 sm:min-w-0 md:hidden',
                       captionsEnabled
                         ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
                         : 'border-white/15 bg-black/65 text-white/95',
@@ -2468,24 +2569,11 @@ function LocusPlayerStage({
                       openPopover('settings');
                     }}
                     aria-label="Player quality and settings"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-locus-sm border border-white/15 bg-black/65 text-white/95 backdrop-blur-md transition md:hidden"
+                    className="relative z-20 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-locus-sm border border-white/15 bg-black/65 text-white/95 backdrop-blur-md transition sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0 md:hidden"
                   >
                     <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </>
-              ) : null}
-              {!isNativeYouTube ? (
-                <button
-                  type="button"
-                  data-testid="player-share-btn"
-                  onClick={() => void handleShareLecture()}
-                  title="Share lecture at current timestamp"
-                  aria-label="Share lecture"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-locus-sm border border-white/15 bg-black/65 px-2.5 text-xs font-medium whitespace-nowrap text-white/95 backdrop-blur-md transition hover:bg-white/20"
-                >
-                  <Share2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="hidden sm:inline">Share</span>
-                </button>
               ) : null}
               {isInFullscreenMode ? (
                 <>
@@ -2493,7 +2581,9 @@ function LocusPlayerStage({
                     type="button"
                     data-testid="fs-top-notes-btn"
                     aria-pressed={activeFsPanel === 'notes'}
-                    onClick={() => {
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
                       if (activeFsPanel === 'notes') {
                         setActiveFsPanel(null);
                       } else {
@@ -2503,7 +2593,7 @@ function LocusPlayerStage({
                       scheduleControlsHide();
                     }}
                     className={cn(
-                      'inline-flex h-8 items-center gap-1.5 rounded-locus-sm border px-2.5 text-xs font-semibold backdrop-blur-md transition',
+                      'relative z-20 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-locus-sm border px-2.5 text-xs font-semibold backdrop-blur-md transition sm:h-8 sm:min-h-0 sm:min-w-0',
                       activeFsPanel === 'notes'
                         ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-contrast)]'
                         : 'border-white/20 bg-black/75 text-white hover:bg-white/20',
@@ -2522,7 +2612,9 @@ function LocusPlayerStage({
                     type="button"
                     data-testid="fs-action-revised"
                     aria-pressed={Boolean(video.is_completed)}
-                    onClick={() => {
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
                       const nextState = !video.is_completed;
                       if (onToggleRevised) {
                         onToggleRevised();
@@ -2534,7 +2626,7 @@ function LocusPlayerStage({
                       );
                     }}
                     className={cn(
-                      'inline-flex h-8 items-center gap-1.5 rounded-locus-sm border px-2.5 text-xs font-semibold backdrop-blur-md transition',
+                      'relative z-20 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-locus-sm border px-2.5 text-xs font-semibold backdrop-blur-md transition sm:h-8 sm:min-h-0 sm:min-w-0',
                       video.is_completed
                         ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
                         : 'border-white/20 bg-black/75 text-white hover:bg-white/20',
@@ -2550,9 +2642,13 @@ function LocusPlayerStage({
                 <button
                   type="button"
                   data-testid="exit-fullscreen-btn"
-                  onClick={() => void handleExitFullscreen()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleExitFullscreen();
+                  }}
                   aria-label="Exit fullscreen"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-locus-sm border border-white/20 bg-black/75 px-2.5 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/20"
+                  className="relative z-30 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-locus-sm border border-white/40 bg-black/85 px-3 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-black/95 sm:h-8 sm:min-h-0 sm:min-w-0 sm:px-2.5"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Exit</span>

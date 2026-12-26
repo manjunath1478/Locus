@@ -564,7 +564,7 @@ export function NoteSketchModal({
       data-testid="note-sketch-modal"
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 p-3 backdrop-blur-md sm:p-5"
     >
-      <div className="locus-overlay-safe flex w-full max-w-3xl flex-col overflow-hidden rounded-locus-lg p-3.5 text-[var(--text-primary)] sm:p-4">
+      <div className="locus-overlay-safe flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-y-auto rounded-locus-lg p-3.5 text-[var(--text-primary)] sm:p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-locus-sm bg-[var(--accent-soft)] text-[var(--accent-primary)]">
@@ -857,7 +857,7 @@ export function NoteVoiceRecorderModal({
       data-testid="note-voice-modal"
       className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
     >
-      <div className="locus-overlay-safe w-full max-w-sm rounded-locus-lg p-5 text-center text-[var(--text-primary)]">
+      <div className="locus-overlay-safe max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-locus-lg p-5 text-center text-[var(--text-primary)]">
         <div className="mb-3 flex items-center justify-between">
           <span className="font-display text-sm font-semibold">Voice Memo</span>
           <button

@@ -33,6 +33,7 @@ import studyRoomImage from '@/assets/images/hero_locus_cinema_1795871751912.jpg'
 import { DashboardCountdownStrip } from '@/components/countdowns/DashboardCountdownStrip';
 import { TodaysRitualsCard } from '@/components/dashboard/TodaysRitualsCard';
 import { RetentionShowcaseCard } from '@/components/dashboard/RetentionShowcaseCard';
+import { useRetentionStore } from '@/stores/retentionStore';
 import { MitTrifectaCard } from '@/components/dashboard/MitTrifectaCard';
 import {ContextualQuoteStrip} from '@/components/dashboard/ContextualQuoteStrip'
 import {RevisionRadarCard} from '@/components/dashboard/RevisionRadarCard'
@@ -162,6 +163,7 @@ export default function DashboardPage() {
     activeWorkspaceId !== 'all' ? activeWorkspaceId : (workspaceOrder[0] ?? 'ws-exam');
 
   const streak = useMemo(() => computeGlobalStreak(focusSessions), [focusSessions]);
+  const retentionStreak = useRetentionStore((s) => s.currentStreak);
 
   // Top open tasks (showing top 3 in Row 1)
   const allTasks = useMemo(
@@ -507,7 +509,7 @@ export default function DashboardPage() {
       <ContextualQuoteStrip photo={studyRoomImage}/>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="truncate text-xs font-medium tabular-nums text-[var(--text-secondary)]">
-          ✦ Momentum · {streak.currentStreakDays} day streak · {dueRevisionCount} reviews due · {openTasks.length} open tasks
+          ✦ Momentum · {retentionStreak} day streak · {dueRevisionCount} reviews due · {openTasks.length} open tasks
         </p>
       </div>
 
@@ -985,7 +987,7 @@ export default function DashboardPage() {
       <PinnedStickiesWidget />
       <StudyInsightsAccordion
         minutes={streak.todayMinutes}
-        days={streak.currentStreakDays}
+        days={retentionStreak}
       />
     </div>
   );

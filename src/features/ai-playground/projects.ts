@@ -1,4 +1,9 @@
 import { supabase } from '@/lib/supabase';
+import {
+  isMissingTableOrColumnError,
+  isTableKnownMissing,
+  markTableMissing,
+} from '@/lib/supabaseHelpers';
 import type { Json } from '@/types/database';
 import { useBatchStore } from '@/stores/useBatchStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
@@ -12,7 +17,7 @@ import type { Project } from './types';
 
 export async function saveProject(p: Project, cloud: boolean) {
   await playgroundDb.projects.put(p);
-  if (!cloud) return true;
+  if (!cloud || isTableKnownMissing('ai_projects')) return true;
   const { error } = await supabase.from('ai_projects').upsert({
     id: p.id,
     user_id: p.userId,
@@ -20,41 +25,49 @@ export async function saveProject(p: Project, cloud: boolean) {
     updated_at: p.updatedAt,
     data: p as unknown as Json,
   });
+  if (error && isMissingTableOrColumnError(error)) {
+    markTableMissing('ai_projects', error);
+  }
   return !error;
 }
 export async function projectsFor(userId: string, workspace: string, cloud: boolean) {
   const local = await playgroundDb.projects.where({ userId, workspace }).toArray();
   const byId = new Map(local.map((p) => [p.id, p]));
-  if (cloud) {
+  if (cloud && !isTableKnownMissing('ai_projects')) {
     const { data, error } = await supabase
       .from('ai_projects')
       .select('*')
       .eq('user_id', userId)
       .eq('workspace', workspace);
-    if (!error) {
-      for (const row of data) {
-        const remote = row.data as unknown as Project;
-        if (
-          remote?.userId === userId &&
-          remote.workspace === workspace &&
-          remote.id === row.id &&
-          remote.updatedAt > (byId.get(row.id)?.updatedAt ?? '')
-        ) {
-          await playgroundDb.projects.put(remote);
-          byId.set(row.id, remote);
-        }
+    if (error) {
+      if (isMissingTableOrColumnError(error)) {
+        markTableMissing('ai_projects', error);
       }
-      await Promise.all(
-        local
-          .filter(
-            (p) =>
-              !data.some(
-                (r) => r.id === p.id && Date.parse(r.updated_at) >= Date.parse(p.updatedAt),
-              ),
-          )
-          .map((p) => saveProject(p, true)),
-      );
+      return [...byId.values()];
     }
+    const rows = Array.isArray(data) ? data : [];
+    for (const row of rows) {
+      const remote = row.data as unknown as Project | null;
+      if (
+        remote?.userId === userId &&
+        remote.workspace === workspace &&
+        remote.id === row.id &&
+        remote.updatedAt > (byId.get(row.id)?.updatedAt ?? '')
+      ) {
+        await playgroundDb.projects.put(remote);
+        byId.set(row.id, remote);
+      }
+    }
+    await Promise.all(
+      local
+        .filter(
+          (p) =>
+            !rows.some(
+              (r) => r.id === p.id && Date.parse(r.updated_at) >= Date.parse(p.updatedAt),
+            ),
+        )
+        .map((p) => saveProject(p, true)),
+    );
   }
   return [...byId.values()];
 }

@@ -254,7 +254,7 @@ export function NotePinModal({
       data-testid="note-pin-modal"
       className="fixed inset-0 z-[92] flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
     >
-      <div className="locus-overlay-safe w-full max-w-xs rounded-locus-lg p-5 text-[var(--text-primary)]">
+      <div className="locus-overlay-safe max-h-[90dvh] w-full max-w-xs overflow-y-auto rounded-locus-lg p-5 text-[var(--text-primary)]">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-locus-sm bg-[var(--accent-soft)] text-[var(--accent-primary)]">
@@ -679,7 +679,7 @@ export function NoteExportModal({
       data-testid="note-export-modal"
       className="fixed inset-0 z-[92] flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
     >
-      <div className="locus-overlay-safe w-full max-w-sm rounded-locus-lg p-5 text-[var(--text-primary)]">
+      <div className="locus-overlay-safe max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-locus-lg p-5 text-[var(--text-primary)]">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-locus-sm bg-[var(--accent-soft)] text-[var(--accent-primary)]">

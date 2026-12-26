@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { withSupabaseTimeout } from '@/lib/supabaseHelpers';
 import {
   cacheBlob,
   deleteAllNoteMediaForNote,
@@ -27,6 +28,7 @@ import {
   type SamplePdfPageSpec,
 } from '@/lib/pdfUtils';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 import { useBatchStore } from '@/stores/useBatchStore';
 import type {
@@ -439,7 +441,7 @@ function createStarterLibraryData(userId: string): PersistedLibrarySnapshot {
 function loadCachedLibrary(): PersistedLibrarySnapshot | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(LIBRARY_CACHE_KEY);
+    const raw = debouncedStorage.getItem(LIBRARY_CACHE_KEY) as string | null;
     return safeJsonParse<PersistedLibrarySnapshot | null>(raw, null);
   } catch {
     return null;
@@ -448,16 +450,14 @@ function loadCachedLibrary(): PersistedLibrarySnapshot | null {
 
 function saveCachedLibrary(snapshot: PersistedLibrarySnapshot): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(LIBRARY_CACHE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage quota errors
-  }
+  debouncedStorage.setItem(LIBRARY_CACHE_KEY, JSON.stringify(snapshot));
 }
 
 interface LibraryState extends PersistedLibrarySnapshot {
   isLoaded: boolean;
   isLoading: boolean;
+  syncStatus: 'idle' | 'syncing' | 'error';
+  syncError: string | null;
   isDemoMode: boolean;
   ownerUserId: string | null;
   activeMaterialId: string | null;
@@ -466,6 +466,8 @@ interface LibraryState extends PersistedLibrarySnapshot {
   localFileBlobs: Record<string, Blob>;
 
   loadLibrary: (userId: string, isDemoMode: boolean) => Promise<void>;
+  retrySync: () => Promise<void>;
+  resetLibrary: () => void;
   setActiveMaterialId: (id: string | null) => void;
   setActiveFolderId: (id: string | null) => void;
   setShowOtherWorkspaces: (show: boolean) => void;
@@ -556,6 +558,7 @@ const initialCached = loadCachedLibrary();
 const initialSeed = initialCached ?? createStarterLibraryData('local-guest');
 
 const annotationSaveTimers = new Map<string, number>();
+let libraryLoadSeq = 0;
 
 export const useLibraryStore = create<LibraryState>((set, get) => {
   const persist = () => {
@@ -571,8 +574,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
 
   return {
     ...initialSeed,
-    isLoaded: false,
+    isLoaded: true,
     isLoading: false,
+    syncStatus: 'idle',
+    syncError: null,
     isDemoMode: true,
     ownerUserId: null,
     activeMaterialId: null,
@@ -580,7 +585,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
     showOtherWorkspaces: false,
     localFileBlobs: {},
 
+    resetLibrary: () => {
+      libraryLoadSeq += 1;
+      set({
+        isLoading: false,
+        syncStatus: 'idle',
+        syncError: null,
+        ownerUserId: null,
+        activeMaterialId: null,
+        activeFolderId: null,
+      });
+    },
+
+    retrySync: async () => {
+      const s = get();
+      if (!s.ownerUserId) return;
+      await get().loadLibrary(s.ownerUserId, s.isDemoMode);
+    },
+
     loadLibrary: async (userId, isDemoMode) => {
+      const seq = ++libraryLoadSeq;
       if (!isSupabaseConfigured || isDemoMode) {
         const s = get();
         const hasAny = s.materialOrder.length > 0;
@@ -595,84 +619,128 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
           ownerUserId: userId,
           isLoaded: true,
           isLoading: false,
+          syncStatus: 'idle',
+          syncError: null,
         });
         persist();
         void get().purgeExpiredTrash();
         return;
       }
 
-      set({ isLoading: true });
-      const [foldersRes, materialsRes, annotationsRes] = await Promise.all([
-        supabase
-          .from('folders')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('materials')
-          .select('*')
-          .eq('user_id', userId)
-          .order('updated_at', { ascending: false }),
-        supabase.from('pdf_annotations').select('*').eq('user_id', userId),
-      ]);
-
-      if (foldersRes.error || materialsRes.error) {
-        // Remote migration not yet applied — fall back smoothly to local/starter data
-        set({
-          isDemoMode: true,
-          ownerUserId: userId,
-          isLoaded: true,
-          isLoading: false,
-        });
-        return;
-      }
-
-      const foldersById: Record<string, Folder> = {};
-      const folderOrder: string[] = [];
-      for (const f of foldersRes.data ?? []) {
-        foldersById[f.id] = f;
-        folderOrder.push(f.id);
-      }
-
-      const materialsById: Record<string, Material> = {};
-      const materialOrder: string[] = [];
-      for (const m of materialsRes.data ?? []) {
-        materialsById[m.id] = m;
-        materialOrder.push(m.id);
-      }
-
-      const annotationsByKey: Record<string, PdfAnnotation> = {};
-      for (const a of annotationsRes.data ?? []) {
-        annotationsByKey[annotationKey(a.material_id, a.page_number)] = a;
-      }
-
-      // If remote account is brand new with 0 materials, preserve starter cohort locally for instant exploration
-      if (materialOrder.length === 0 && folderOrder.length === 0) {
-        const starter = createStarterLibraryData(userId);
-        set({
-          ...starter,
-          isDemoMode: false,
-          ownerUserId: userId,
-          isLoaded: true,
-          isLoading: false,
-        });
-        persist();
-        return;
-      }
-
+      // Immediately render local cached/Dexie library data; sync Supabase in the background (5s timeout)
       set({
-        foldersById,
-        folderOrder,
-        materialsById,
-        materialOrder,
-        annotationsByKey,
         isDemoMode: false,
         ownerUserId: userId,
         isLoaded: true,
         isLoading: false,
+        syncStatus: 'syncing',
+        syncError: null,
       });
-      persist();
-      void get().purgeExpiredTrash();
+
+      try {
+        const [foldersRes, materialsRes, annotationsRes] = await withSupabaseTimeout(
+          Promise.all([
+            supabase
+              .from('folders')
+              .select('*')
+              .eq('user_id', userId)
+              .order('created_at', { ascending: true }),
+            supabase
+              .from('materials')
+              .select('*')
+              .eq('user_id', userId)
+              .order('updated_at', { ascending: false }),
+            supabase.from('pdf_annotations').select('*').eq('user_id', userId),
+          ]),
+          5000,
+          'Library sync',
+        );
+
+        if (seq !== libraryLoadSeq || get().ownerUserId !== userId || get().isDemoMode) {
+          return;
+        }
+
+        if (foldersRes.error || materialsRes.error) {
+          const err = foldersRes.error ?? materialsRes.error;
+          console.warn('[LOCUS Library] Supabase sync error:', err);
+          set({
+            syncStatus: 'error',
+            syncError: 'Sync failed · Retry',
+            isLoaded: true,
+            isLoading: false,
+          });
+          return;
+        }
+
+        const foldersById: Record<string, Folder> = {};
+        const folderOrder: string[] = [];
+        for (const f of Array.isArray(foldersRes.data) ? foldersRes.data : []) {
+          if (!f?.id) continue;
+          foldersById[f.id] = {
+            ...f,
+            workspace_ids: Array.isArray(f.workspace_ids) ? f.workspace_ids : [],
+          };
+          folderOrder.push(f.id);
+        }
+
+        const materialsById: Record<string, Material> = {};
+        const materialOrder: string[] = [];
+        for (const m of Array.isArray(materialsRes.data) ? materialsRes.data : []) {
+          if (!m?.id) continue;
+          materialsById[m.id] = {
+            ...m,
+            workspace_ids: Array.isArray(m.workspace_ids) ? m.workspace_ids : [],
+          };
+          materialOrder.push(m.id);
+        }
+
+        const annotationsByKey: Record<string, PdfAnnotation> = {};
+        for (const a of Array.isArray(annotationsRes.data) ? annotationsRes.data : []) {
+          if (!a?.material_id) continue;
+          annotationsByKey[annotationKey(a.material_id, a.page_number)] = a;
+        }
+
+        // If remote account is brand new with 0 materials, preserve starter cohort locally for instant exploration
+        if (materialOrder.length === 0 && folderOrder.length === 0) {
+          const starter = createStarterLibraryData(userId);
+          set({
+            ...starter,
+            isDemoMode: false,
+            ownerUserId: userId,
+            isLoaded: true,
+            isLoading: false,
+            syncStatus: 'idle',
+            syncError: null,
+          });
+          persist();
+          return;
+        }
+
+        set({
+          foldersById,
+          folderOrder,
+          materialsById,
+          materialOrder,
+          annotationsByKey,
+          isDemoMode: false,
+          ownerUserId: userId,
+          isLoaded: true,
+          isLoading: false,
+          syncStatus: 'idle',
+          syncError: null,
+        });
+        persist();
+        void get().purgeExpiredTrash();
+      } catch (err) {
+        if (seq !== libraryLoadSeq) return;
+        console.warn('[LOCUS Library] Background sync failed:', err);
+        set({
+          syncStatus: 'error',
+          syncError: 'Sync failed · Retry',
+          isLoaded: true,
+          isLoading: false,
+        });
+      }
     },
 
     setActiveMaterialId: (activeMaterialId) => set({ activeMaterialId }),

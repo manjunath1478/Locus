@@ -130,26 +130,38 @@ export function AppleSheetModal({
             </div>
 
             {(title || headerAction) && (
-              <div className="flex items-start justify-between gap-3 border-b border-[rgba(28,25,23,0.09)] px-5 py-3.5 dark:border-white/[0.08]">
-                <div className="min-w-0 flex-1">
-                  {title && (
-                    <h2 className="truncate font-display text-base font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:text-lg">
-                      {title}
-                    </h2>
-                  )}
-                  {subtitle && (
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                      {subtitle}
-                    </p>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {headerAction}
+              <div className="flex flex-col gap-2.5 border-b border-[rgba(28,25,23,0.09)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-white/[0.08]">
+                <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    {title && (
+                      <h2 className="font-display text-base font-semibold tracking-[-0.025em] text-[var(--text-primary)] sm:truncate sm:text-lg">
+                        {title}
+                      </h2>
+                    )}
+                    {subtitle && (
+                      <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {subtitle}
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={onClose}
                     aria-label="Close modal"
-                    className="inline-flex h-9 w-9 md:h-8 md:w-8 cursor-pointer items-center justify-center rounded-locus-sm bg-[rgba(28,25,23,0.05)] text-[var(--text-secondary)] transition-colors hover:bg-[rgba(28,25,23,0.08)] hover:text-[var(--text-primary)] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                    className="inline-flex min-h-[40px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center rounded-locus-sm bg-[rgba(28,25,23,0.05)] text-[var(--text-secondary)] transition-colors hover:bg-[rgba(28,25,23,0.08)] hover:text-[var(--text-primary)] sm:hidden dark:bg-white/[0.08] dark:hover:bg-white/[0.14] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {headerAction && (
+                    <div className="w-full sm:w-auto">{headerAction}</div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close modal"
+                    className="hidden sm:inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-locus-sm bg-[rgba(28,25,23,0.05)] text-[var(--text-secondary)] transition-colors hover:bg-[rgba(28,25,23,0.08)] hover:text-[var(--text-primary)] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>

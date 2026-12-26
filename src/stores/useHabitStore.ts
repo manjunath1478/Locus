@@ -10,6 +10,7 @@ import { isUuidString } from '@/lib/qaRules';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useRetentionStore } from '@/stores/retentionStore';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 import type {
   HabitCategory,
@@ -205,7 +206,7 @@ function createStarterHabits(userId: string): PersistedHabitsSnapshot {
 function loadCached(): PersistedHabitsSnapshot | null {
   if (typeof window === 'undefined') return null;
   const parsed = safeJsonParse<PersistedHabitsSnapshot | null>(
-    window.localStorage.getItem(HABITS_CACHE_KEY),
+    debouncedStorage.getItem(HABITS_CACHE_KEY) as string | null,
     null,
   );
   if (parsed && Array.isArray(parsed.habits) && parsed.habits.length > 0) {
@@ -221,11 +222,7 @@ function loadCached(): PersistedHabitsSnapshot | null {
 
 function saveCached(snapshot: PersistedHabitsSnapshot): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(HABITS_CACHE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // ignore quota errors
-  }
+  debouncedStorage.setItem(HABITS_CACHE_KEY, JSON.stringify(snapshot));
 }
 
 export interface CreateHabitInput {

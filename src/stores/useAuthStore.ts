@@ -18,6 +18,7 @@ interface DemoSessionSnapshot {
 }
 
 const DEMO_SESSION_KEY = 'locus_demo_auth_session_v1';
+const GUEST_SESSION_KEY = 'locus_guest_session';
 
 function createDefaultProfile(userId: string, displayName: string): Profile {
   const now = new Date().toISOString();
@@ -70,8 +71,17 @@ function persistDemoSnapshot(snapshot: DemoSessionSnapshot | null): void {
   try {
     if (!snapshot) {
       window.sessionStorage.removeItem(DEMO_SESSION_KEY);
+      window.localStorage.removeItem(DEMO_SESSION_KEY);
+      window.localStorage.removeItem(GUEST_SESSION_KEY);
     } else {
-      window.sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(snapshot));
+      const serialized = JSON.stringify(snapshot);
+      window.sessionStorage.setItem(DEMO_SESSION_KEY, serialized);
+      window.localStorage.setItem(DEMO_SESSION_KEY, serialized);
+      if (snapshot.user.isAnonymous) {
+        window.localStorage.setItem(GUEST_SESSION_KEY, '1');
+      } else {
+        window.localStorage.removeItem(GUEST_SESSION_KEY);
+      }
     }
   } catch {
     // Ignore storage quota or sandbox restrictions
@@ -83,8 +93,25 @@ function loadDemoSnapshot(): DemoSessionSnapshot | null {
     return null;
   }
   try {
-    const raw = window.sessionStorage.getItem(DEMO_SESSION_KEY);
-    return safeJsonParse<DemoSessionSnapshot | null>(raw, null);
+    const raw =
+      window.localStorage.getItem(DEMO_SESSION_KEY) ??
+      window.sessionStorage.getItem(DEMO_SESSION_KEY);
+    const parsed = safeJsonParse<DemoSessionSnapshot | null>(raw, null);
+    if (parsed) return parsed;
+    if (window.localStorage.getItem(GUEST_SESSION_KEY) === '1') {
+      const id = 'guest-local-scholar';
+      const user: AuthUser = {
+        id,
+        email: null,
+        displayName: 'Guest Scholar',
+        isAnonymous: true,
+        provider: 'anonymous',
+      };
+      const snapshot = { user, profile: createDefaultProfile(id, user.displayName) };
+      persistDemoSnapshot(snapshot);
+      return snapshot;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -198,6 +225,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       const mapped = mapSupabaseUser(session.user);
+      if (mapped.isAnonymous && typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(GUEST_SESSION_KEY, '1');
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
       const profile =
         (await fetchProfileForUser(session.user.id)) ??
         createDefaultProfile(session.user.id, mapped.displayName);
@@ -479,6 +513,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const profile =
         (await fetchProfileForUser(data.user.id)) ??
         createDefaultProfile(data.user.id, mapped.displayName);
+      try {
+        window.localStorage.setItem(GUEST_SESSION_KEY, '1');
+      } catch {
+        // Ignore storage restrictions
+      }
       set({
         user: mapped,
         profile,

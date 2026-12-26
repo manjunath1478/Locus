@@ -42,7 +42,7 @@ export function snapshot(owner: string) {
   const courses = Object.values(useBatchStore.getState().batches)
     .filter(inScope)
     .map(({ id, title }) => ({ id, title }));
-  const currentRoute = location.pathname;
+  const currentRoute = typeof location !== 'undefined' ? location.pathname : '/';
   const activeCourse =
     courses.find((c) => currentRoute.includes(c.id)) ??
     courses.find((c) => c.id === activeTrack?.batchId);

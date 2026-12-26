@@ -5,6 +5,7 @@ import {
   type PlayerQualityOption,
 } from '@/lib/playerReliability';
 import { usePlayerSettingsStore } from '@/stores/playerSettingsStore';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import type { BatchVideo, VideoSourceType } from '@/types/database';
 
 export interface AbLoopState {
@@ -38,7 +39,7 @@ function readStoredPlaybackRate(batchId?: string): number {
   if (!rememberSpeedPerCourse) return fallback;
   if (typeof window === 'undefined') return fallback;
   try {
-    const raw = window.localStorage.getItem(speedKey(batchId));
+    const raw = debouncedStorage.getItem(speedKey(batchId)) as string | null;
     if (!raw) return fallback;
     const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 2) {
@@ -351,12 +352,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setPlaybackRate: (rate) => {
     const clamped = Math.max(0.5, Math.min(2, rate));
-    try {
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem(speedKey(get().activeTrack?.batchId), String(clamped));
-      }
-    } catch {
-      // ignore storage errors
+    if (typeof window !== 'undefined') {
+      debouncedStorage.setItem(speedKey(get().activeTrack?.batchId), String(clamped));
     }
     set({ playbackRate: clamped });
     get().engine?.setPlaybackRate(clamped);

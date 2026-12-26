@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { motion } from 'motion/react';
+import { prewarmMonaco } from '@/lib/code-studio/prewarm';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { LocusIcon } from '@/components/ui/LocusIcon';
 import {
@@ -184,6 +185,14 @@ export function MobileBottomNav() {
               )}
               data-selected={selected}
               onClick={() => setMoreOpen(false)}
+              onMouseEnter={() => {
+                if (item.to === '/code-studio') prewarmMonaco();
+                if (item.to === '/library') void import('@/pages/Library').catch(() => {});
+              }}
+              onFocus={() => {
+                if (item.to === '/code-studio') prewarmMonaco();
+                if (item.to === '/library') void import('@/pages/Library').catch(() => {});
+              }}
             >
               {selected ? (
                 <motion.span
@@ -261,6 +270,14 @@ export function MobileBottomNav() {
                       key={entry.to}
                       type="button"
                       onClick={() => handleOpenDestination(entry.to)}
+                      onMouseEnter={() => {
+                        if (entry.to === '/code-studio') prewarmMonaco();
+                        if (entry.to === '/library') void import('@/pages/Library').catch(() => {});
+                      }}
+                      onFocus={() => {
+                        if (entry.to === '/code-studio') prewarmMonaco();
+                        if (entry.to === '/library') void import('@/pages/Library').catch(() => {});
+                      }}
                       data-selected={selected}
                       className={cn(
                         'flex min-h-[44px] items-center gap-2.5 rounded-locus-sm border px-3 py-2 text-left text-xs font-medium transition-all duration-150 outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]',

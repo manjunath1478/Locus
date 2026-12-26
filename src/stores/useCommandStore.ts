@@ -5,6 +5,7 @@ import type { StickyColorToken, StickyColumnId } from '@/lib/commandUtils';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useRetentionStore } from '@/stores/retentionStore';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import { safeJsonParse } from '@/lib/utils';
 import type { FocusSession, PriorityLevel, StickyNote, Task } from '@/types/database';
 
@@ -284,7 +285,7 @@ function createStarterCommandData(userId: string): PersistedCommandSnapshot {
 function loadCachedCommand(): PersistedCommandSnapshot | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(COMMAND_CACHE_KEY);
+    const raw = debouncedStorage.getItem(COMMAND_CACHE_KEY) as string | null;
     return safeJsonParse<PersistedCommandSnapshot | null>(raw, null);
   } catch {
     return null;
@@ -293,11 +294,7 @@ function loadCachedCommand(): PersistedCommandSnapshot | null {
 
 function saveCachedCommand(snapshot: PersistedCommandSnapshot): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(COMMAND_CACHE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage quota restrictions
-  }
+  debouncedStorage.setItem(COMMAND_CACHE_KEY, JSON.stringify(snapshot));
 }
 
 export interface CreateTaskInput {

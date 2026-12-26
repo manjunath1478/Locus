@@ -365,8 +365,8 @@ export function WhisperQuote({
                   showActionsPersistently
                     ? 'opacity-100'
                     : isFocusVariant
-                      ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                      : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100',
+                      ? 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100'
+                      : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100',
                 )}
               >
                 <button

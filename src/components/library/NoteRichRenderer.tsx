@@ -1,5 +1,7 @@
-import {MermaidBlock} from './MermaidBlock'
-import { createElement, Fragment, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { createElement, Fragment, lazy, Suspense, useMemo, type CSSProperties, type ReactNode } from 'react';
+const LazyMermaidBlock = lazy(() =>
+  import('./MermaidBlock').then((m) => ({ default: m.MermaidBlock })),
+);
 import { useNavigate } from '@tanstack/react-router';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -255,7 +257,7 @@ export function RichInlineText({
   };
 
   if(/^\s*\x60{3}mermaid\s*$/m.test(text)){
-    return <>{text.split(/^\s*\x60{3}mermaid[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*$/gm).map((part,i,all)=>i%2?<MermaidBlock key={i} code={part}/>:all.length===1?part:<RichInlineText key={i} text={part} material={material} onAfterJump={onAfterJump}/>)}</>
+    return <Suspense fallback={null}>{text.split(/^\s*\x60{3}mermaid[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*$/gm).map((part,i,all)=>i%2?<LazyMermaidBlock key={i} code={part}/>:all.length===1?part:<RichInlineText key={i} text={part} material={material} onAfterJump={onAfterJump}/>)}</Suspense>
   }
   if (tokens.length === 0) return null;
 

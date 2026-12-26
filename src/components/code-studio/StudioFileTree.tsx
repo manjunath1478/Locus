@@ -49,13 +49,15 @@ export function StudioFileTree({
 
     const fileNodes = node.files.map((path) => {
       const isActive = active === path;
+      const fileName = path.split('/').at(-1) ?? path;
       return (
         <div
           key={path}
+          title={fileName}
           aria-current={isActive ? 'page' : undefined}
           className={cn(
-            'branch-link',
-            treeBranchItemClass(isActive, 'px-2 py-0.5 min-h-[34px]'),
+            'branch-link min-w-0',
+            treeBranchItemClass(isActive, 'px-2.5 py-0.5 min-h-[34px]'),
           )}
         >
           <FileCode2
@@ -66,7 +68,7 @@ export function StudioFileTree({
               isActive ? 'text-[var(--accent-primary)]' : 'text-[var(--text-muted)]',
             )}
           />
-          {children(path, path.split('/').at(-1) ?? path)}
+          {children(path, fileName)}
         </div>
       );
     });

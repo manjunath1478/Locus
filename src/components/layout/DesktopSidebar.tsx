@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { prewarmMonaco } from '@/lib/code-studio/prewarm';
 import { ChevronDown, Plus } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { LocusIcon } from '@/components/ui/LocusIcon';
@@ -314,9 +315,9 @@ export function DesktopSidebar({
     if (usesSlideOver && overlayOpen) onCloseOverlay();
 
     const triggerModalButton = () => {
-      const btn = document.querySelector<HTMLButtonElement>(
-        '[data-testid="open-import-youtube-btn"]',
-      );
+      const btn =
+        document.querySelector<HTMLButtonElement>('[data-testid="course-studio"]') ??
+        document.querySelector<HTMLButtonElement>('[data-testid="open-import-youtube-btn"]');
       if (btn) {
         btn.click();
         return true;
@@ -376,6 +377,14 @@ export function DesktopSidebar({
           aria-current={active ? 'page' : undefined}
           data-destination={params.to}
           onClick={closeIfOverlay}
+          onMouseEnter={() => {
+            if (params.to === '/code-studio') prewarmMonaco();
+            if (params.to === '/library') void import('@/pages/Library').catch(() => {});
+          }}
+          onFocus={() => {
+            if (params.to === '/code-studio') prewarmMonaco();
+            if (params.to === '/library') void import('@/pages/Library').catch(() => {});
+          }}
           className={navLinkClass(active)}
         >
           <span className="flex min-w-0 items-center gap-2.5">
@@ -732,12 +741,21 @@ export function DesktopSidebar({
           search={toolSearch as never}
           aria-label={params.label}
           aria-current={active ? 'page' : undefined}
+          data-destination={params.to}
           onClick={() => {
             if (usesSlideOver && overlayOpen) onCloseOverlay();
           }}
-          onMouseEnter={(e) => showTooltip(params.label, e.currentTarget)}
+          onMouseEnter={(e) => {
+            showTooltip(params.label, e.currentTarget);
+            if (params.to === '/code-studio') prewarmMonaco();
+            if (params.to === '/library') void import('@/pages/Library').catch(() => {});
+          }}
           onMouseLeave={hideTooltip}
-          onFocus={(e) => showTooltip(params.label, e.currentTarget)}
+          onFocus={(e) => {
+            showTooltip(params.label, e.currentTarget);
+            if (params.to === '/code-studio') prewarmMonaco();
+            if (params.to === '/library') void import('@/pages/Library').catch(() => {});
+          }}
           onBlur={hideTooltip}
           className={railItemClass(active)}
         >

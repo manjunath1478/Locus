@@ -10,6 +10,7 @@ import {
   type CustomThemeRecord,
 } from '@/lib/dexie';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { debouncedStorage } from '@/lib/storage/debouncedStorage';
 import {
   getFontById,
   loadFontFamily,
@@ -198,8 +199,8 @@ function loadPersistedPrefs(): PersistedThemePrefs {
   }
   try {
     const raw =
-      window.localStorage.getItem(THEME_STORAGE_KEY) ??
-      window.localStorage.getItem('locus:theme:v2');
+      (debouncedStorage.getItem(THEME_STORAGE_KEY) as string | null) ??
+      (debouncedStorage.getItem('locus:theme:v2') as string | null);
     const hasSavedRaw = Boolean(raw && raw.trim().length > 2);
     const parsed = safeJsonParse<
       Partial<PersistedThemePrefs> & { colorMode?: unknown; surfaceMode?: unknown }
@@ -240,13 +241,9 @@ function savePersistedPrefs(prefs: PersistedThemePrefs): void {
   if (typeof window === 'undefined') {
     return;
   }
-  try {
-    const serialized = JSON.stringify(prefs);
-    window.localStorage.setItem(THEME_STORAGE_KEY, serialized);
-    window.localStorage.setItem('locus:theme:v2', serialized);
-  } catch {
-    // Ignore storage quota errors
-  }
+  const serialized = JSON.stringify(prefs);
+  debouncedStorage.setItem(THEME_STORAGE_KEY, serialized);
+  debouncedStorage.setItem('locus:theme:v2', serialized);
 }
 
 export function applyThemeAttributesToDom(state: {

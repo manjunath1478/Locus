@@ -62,10 +62,15 @@ import { AppleSegmentedControl, AppleSwitch } from '@/components/ui/apple';
 import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 import { compressImageBlobToWebp } from '@/features/video-screenshots/captureEngine';
 import {
+  clearAiAndMediaCache,
   clearOfflineCache,
+  getAiUsageSummary,
   getCacheStats,
+  readAiUsageSnapshotSync,
+  type AiUsageSummary,
   type OfflineCacheStats,
 } from '@/lib/dexie';
+import { exportAllStudyDataZip } from '@/lib/backup';
 import { computeStorageQuota, formatBytesCompact } from '@/lib/phase7Utils';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { formatSmartDuration } from '@/lib/durationFormat';
@@ -384,12 +389,20 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
   });
   const [cacheStatus, setCacheStatus] = useState<string | null>(null);
   const [isClearingCache, setIsClearingCache] = useState(false);
+  const [isExportingZip, setIsExportingZip] = useState(false);
+  const [aiUsage, setAiUsage] = useState<AiUsageSummary>(() =>
+    readAiUsageSnapshotSync(),
+  );
   const { requestDelete, dialogProps } = useDeleteConfirmation();
 
   const refreshCacheStats = useCallback(async () => {
     try {
-      const stats = await getCacheStats();
+      const [stats, usage] = await Promise.all([
+        getCacheStats(),
+        getAiUsageSummary(),
+      ]);
       setCacheStats(stats);
+      setAiUsage(usage);
     } catch {
       setCacheStats({
         count: 0,
@@ -2308,6 +2321,94 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
               </GlassCard>
 
               <AiProvidersSettingsPanel />
+
+              {/* AI Optimization & Transparency Center */}
+              <GlassCard padding="lg" data-testid="settings-transparency-card">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles
+                      className="h-4 w-4 text-[var(--accent-primary)]"
+                      aria-hidden="true"
+                    />
+                    <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
+                      AI Usage &amp; Transparency
+                    </h2>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                    5-Layer Cost &amp; Cache Shield
+                  </span>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3">
+                    <div className="text-[11px] text-[var(--text-muted)]">Last Model Tier</div>
+                    <div className="mt-1 font-mono text-sm font-semibold capitalize text-[var(--text-primary)]">
+                      {aiUsage.lastTier}
+                    </div>
+                  </div>
+                  <div className="rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3">
+                    <div className="text-[11px] text-[var(--text-muted)]">Today&apos;s Requests</div>
+                    <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                      {aiUsage.todayRequests}
+                    </div>
+                  </div>
+                  <div className="rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3">
+                    <div className="text-[11px] text-[var(--text-muted)]">Est. Tokens</div>
+                    <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                      {aiUsage.totalTokensEst.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3">
+                    <div className="text-[11px] text-[var(--text-muted)]">Local Cache Hit</div>
+                    <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[var(--accent-primary)]">
+                      {aiUsage.hitRatePct}%
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-[var(--border-subtle)] pt-4">
+                  <button
+                    type="button"
+                    data-testid="export-study-zip-btn"
+                    disabled={isExportingZip}
+                    onClick={() => {
+                      setIsExportingZip(true);
+                      void exportAllStudyDataZip()
+                        .then((zipBlob) => {
+                          const stamp = new Date().toISOString().slice(0, 10);
+                          triggerBlobDownload(zipBlob, `locus-study-export-${stamp}.zip`);
+                          setCacheStatus('Exported full study archive (.zip).');
+                        })
+                        .catch(() => setCacheStatus('Could not generate study export zip.'))
+                        .finally(() => setIsExportingZip(false));
+                    }}
+                    className="locus-accent-btn inline-flex min-h-[38px] items-center gap-2 rounded-locus-sm px-3.5 text-xs font-semibold disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isExportingZip ? 'Packaging…' : 'Export All Study Data (.zip)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="clear-ai-media-cache-btn"
+                    disabled={isClearingCache}
+                    onClick={() => {
+                      setIsClearingCache(true);
+                      void clearAiAndMediaCache()
+                        .then(async () => {
+                          await refreshCacheStats();
+                          setCacheStatus('Cleared local AI & media cache.');
+                        })
+                        .catch(() => setCacheStatus('Failed to clear local AI/media cache.'))
+                        .finally(() => setIsClearingCache(false));
+                    }}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-strong)] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Clear Local AI/Media Cache</span>
+                  </button>
+                </div>
+              </GlassCard>
 
               {/* About LOCUS Brand Identity Card */}
               <GlassCard padding="lg" data-testid="settings-about-locus">

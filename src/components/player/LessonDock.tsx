@@ -2,7 +2,7 @@ import { useOfflineQuery } from '@/hooks/useOfflineQuery';
 import { offlineDb } from '@/lib/dexie';
 import { recordResult } from '@/lib/local-ai/studyKitGenerator';
 import { pushSmartToast } from '@/components/ui/SmartToast';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Plus, Sparkles, X } from 'lucide-react';
 import { AppleSegmentedControl } from '@/components/ui/apple';
 import { formatTimestamp } from '@/lib/youtube';
@@ -61,31 +61,6 @@ export function InsertTimestamp({ insert }: { insert: (time: string) => void }) 
     <button className="lesson-time" onClick={() => insert(stamp)}>
       Insert @ {stamp}
     </button>
-  );
-}
-
-function ChapterStrip({ chapters }: { chapters: VideoMeta['chapters'] }) {
-  const active = usePlayerStore((s) =>
-    chapters.reduce((i, c, j) => (c.startSec <= s.currentTime ? j : i), -1),
-  );
-  const rail = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const button = rail.current?.children[active] as HTMLElement | undefined;
-    if (button && rail.current) rail.current.scrollLeft = button.offsetLeft - 16;
-  }, [active]);
-  return (
-    <div ref={rail} aria-label="Chapters" className="lesson-row lesson-chapters relative">
-      {chapters.map((c, i) => (
-        <button
-          key={c.startSec}
-          aria-current={i === active ? 'true' : undefined}
-          onClick={() => seek(c.startSec)}
-        >
-          <span className="font-mono">{at(c.startSec)}</span>
-          {c.title}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -179,7 +154,7 @@ function ProblemStatus({ video }: { video: BatchVideo }) {
 export function LessonActions({
   video,
   meta,
-  chapters,
+  chapters: _chapters,
   prev,
   next,
   note,
@@ -247,7 +222,6 @@ export function LessonActions({
         </button>
       </div>
       <StudyHint video={video} meta={meta} />
-      {!!chapters.length && <ChapterStrip chapters={chapters} />}
     </>
   );
 }
@@ -368,24 +342,34 @@ export function LessonDock({
 
   return (
     <div className="lesson-dock">
-      <div className="no-scrollbar overflow-x-auto border-b border-[var(--border-subtle)] px-3 py-2">
-        <AppleSegmentedControl<string>
-          layoutId="lesson-dock-tabs"
-          size="sm"
-          ariaLabel="Lesson information"
-          className="w-max min-w-full flex-nowrap [&>button]:shrink-0 [&>button]:whitespace-nowrap"
-          value={effectiveTab}
-          onChange={(id) => {
-            if (extraTabs?.some((t) => t.id === id)) {
-              setTab(id);
-              onSelectExtraTab?.(id);
-            } else {
-              onSelectExtraTab?.(null);
-              setTab(id);
-            }
-          }}
-          items={baseItems}
+      <div className="relative border-b border-[var(--border-subtle)]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-4 bg-gradient-to-r from-[var(--bg-surface)] to-transparent md:hidden"
         />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-[var(--bg-surface)] to-transparent md:hidden"
+        />
+        <div className="no-scrollbar snap-x snap-mandatory overflow-x-auto px-3 py-2">
+          <AppleSegmentedControl<string>
+            layoutId="lesson-dock-tabs"
+            size="sm"
+            ariaLabel="Lesson information"
+            className="w-max min-w-full flex-nowrap [&>button]:shrink-0 [&>button]:snap-start [&>button]:whitespace-nowrap"
+            value={effectiveTab}
+            onChange={(id) => {
+              if (extraTabs?.some((t) => t.id === id)) {
+                setTab(id);
+                onSelectExtraTab?.(id);
+              } else {
+                onSelectExtraTab?.(null);
+                setTab(id);
+              }
+            }}
+            items={baseItems}
+          />
+        </div>
       </div>
       <div role="tabpanel" className="space-y-3 p-4 text-sm leading-relaxed">
         {activeExtra ? (
@@ -393,6 +377,26 @@ export function LessonDock({
         ) : (
           <>
             {effectiveTab === '0' && tools}
+            {meta?.isFallback ? (
+              <div
+                data-testid="lesson-metadata-fallback-chip"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                  <span>{meta.fallbackLabel ?? 'Basic preview'}</span>
+                </span>
+                {retry ? (
+                  <button
+                    type="button"
+                    onClick={retry}
+                    className="font-semibold text-[var(--accent-primary)] hover:underline"
+                  >
+                    Refresh
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {effectiveTab === '2' ? (
               children
             ) : !meta ? (

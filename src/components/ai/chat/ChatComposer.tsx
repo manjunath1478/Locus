@@ -216,7 +216,7 @@ export function ChatComposer({
               )}
 
               {contextItemsOpen && (
-                <div className="absolute bottom-full left-0 z-40 mb-2 max-h-72 w-80 overflow-y-auto rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 shadow-xl">
+                <div className="absolute bottom-full left-0 z-40 mb-2 max-h-72 w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 shadow-xl">
                   <div className="flex items-center justify-between px-3 py-2">
                     <span className="text-xs font-semibold">Attach study context</span>
                     <button

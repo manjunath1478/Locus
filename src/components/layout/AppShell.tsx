@@ -1,9 +1,9 @@
 import {StageMounts} from '@/components/stage/GlobalSidePanel';
 import {LocusSplitHost} from '@/components/stage/LocusSplitHost';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Loader2, X } from 'lucide-react';
-import { AnimateSharedLayout, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { MilestoneHalo } from '@/components/focus/MilestoneHalo';
 import { AmbientCanvas } from '@/components/layout/AmbientCanvas';
 import { CommandPalette } from '@/components/layout/CommandPalette';
@@ -19,7 +19,6 @@ import {
   ONBOARDING_REPLAY_EVENT,
 } from '@/components/onboarding/onboardingUtils';
 import { MiniPlayer } from '@/components/player/MiniPlayer';
-import { PdfFloatingWindow } from '@/components/pdf/PdfFloatingWindow';
 import { OfflineIndicator } from '@/components/pwa/OfflineIndicator';
 import { SmartToastViewport } from '@/components/ui/SmartToast';
 import { SessionDebriefModal } from '@/features/study-mode/SessionDebriefModal';
@@ -46,8 +45,12 @@ import { computeScheduleDurationMins } from '@/lib/scheduleUtils';
 import { preloadThemeIcons } from '@/theme/iconRegistry';
 import { EASE_SCREENPLAY } from '@/theme/motion';
 
-import { lazy, Suspense } from 'react';
 const LazyLandingPage = lazy(() => import('@/pages/Landing'));
+const LazyPdfFloatingWindow = lazy(() =>
+  import('@/components/pdf/PdfFloatingWindow').then((m) => ({
+    default: m.PdfFloatingWindow,
+  })),
+);
 
 export function AppShell() {
   const navigate = useNavigate();
@@ -176,11 +179,13 @@ export function AppShell() {
   const loadBatches = useBatchStore((s) => s.loadBatches);
   const resetBatches = useBatchStore((s) => s.resetBatches);
   const loadLibrary = useLibraryStore((s) => s.loadLibrary);
+  const resetLibrary = useLibraryStore((s) => s.resetLibrary);
   const activeLibraryMaterialId = useLibraryStore((s) => s.activeMaterialId);
   const activeLibraryMaterialType = useLibraryStore((s) =>
     s.activeMaterialId ? s.materialsById[s.activeMaterialId]?.file_type ?? null : null,
   );
   const immersiveHidden = usePdfWorkbenchStore((s) => s.immersiveHidden);
+  const floatingPdfId = usePdfWorkbenchStore((s) => s.popout?.materialId ?? null);
   const loadMusicTracks = useMusicStore((s) => s.loadTracks);
   const loadCommandData = useCommandStore((s) => s.loadCommandData);
   const loadCountdowns = useCountdownStore((s) => s.loadCountdowns);
@@ -205,6 +210,7 @@ export function AppShell() {
   const startPomo = usePomodoroStore((s) => s.start);
   const activeUniverse = useUniverseStore((s) => s.activeUniverse);
   const transitioningTo = useUniverseStore((s) => s.transitioningTo);
+  const syncUniverseForPath = useUniverseStore((s) => s.syncUniverseForPath);
   const recordStudyVibeRoute = useUniverseStore((s) => s.recordStudyVibeRoute);
   const hydrateAnimationModeFromProfile = useUniverseStore(
     (s) => s.hydrateAnimationModeFromProfile,
@@ -258,6 +264,7 @@ export function AppShell() {
         hydratedSessionKeyRef.current = null;
         resetWorkspaces();
         resetBatches();
+        resetLibrary();
       }
       return;
     }
@@ -285,6 +292,7 @@ export function AppShell() {
     resetBatches,
     loadBatches,
     loadLibrary,
+    resetLibrary,
     loadMusicTracks,
     loadCommandData,
     loadCountdowns,
@@ -323,7 +331,8 @@ export function AppShell() {
       return;
     }
     if (user && !transitioningTo && !isSidebarEmbed && pathname !== '/welcome') {
-      const guardTarget = getGuardRedirectPath(activeUniverse, pathname);
+      const syncedUniverse = syncUniverseForPath(pathname);
+      const guardTarget = getGuardRedirectPath(syncedUniverse, pathname);
       if (guardTarget && guardTarget !== pathname) {
         void navigate({ to: guardTarget as '/', replace: true });
       }
@@ -334,6 +343,7 @@ export function AppShell() {
     pathname,
     activeUniverse,
     transitioningTo,
+    syncUniverseForPath,
     isSidebarEmbed,
     navigate,
   ]);
@@ -564,30 +574,25 @@ export function AppShell() {
           data-workspace-switching={isSwitchingWorkspace ? 'true' : 'false'}
           className={hideAppChrome ? 'relative flex-1' : 'workspace-main'}
         >
-          <AnimateSharedLayout type="crossfade" transition={{ duration: 0.22, ease: EASE_SCREENPLAY }}>
-            <motion.div
-              key={pathname}
-              layoutId="workspace-stage"
-              data-player-ancestor="true"
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{
-                opacity: 1,
-                scale: 1,
-                x: isImmersivePdf || motionMode === 'minimal' || hideAppChrome
-                  ? 0
-                  : isSwitchingWorkspace ? parallaxShift * 0.35 : 0,
-              }}
-              transition={{
-                x: { duration: parallaxDuration, ease: EASE_SCREENPLAY },
-                opacity: { type: 'spring', stiffness: 420, damping: 30 },
-                scale: { type: 'spring', stiffness: 420, damping: 30 },
-              }}
-              onAnimationComplete={completeWorkspaceSwitch}
-              className="w-full"
-            >
-              <LocusSplitHost embed={isSidebarEmbed}><Outlet /></LocusSplitHost>
-            </motion.div>
-          </AnimateSharedLayout>
+          <motion.div
+            key={pathname}
+            data-player-ancestor="true"
+            initial={{ opacity: 0.92 }}
+            animate={{
+              opacity: 1,
+              x: isImmersivePdf || motionMode === 'minimal' || hideAppChrome
+                ? 0
+                : isSwitchingWorkspace ? parallaxShift * 0.35 : 0,
+            }}
+            transition={{
+              x: { duration: parallaxDuration, ease: EASE_SCREENPLAY },
+              opacity: { duration: 0.14 },
+            }}
+            onAnimationComplete={completeWorkspaceSwitch}
+            className="w-full"
+          >
+            <LocusSplitHost embed={isSidebarEmbed}><Outlet /></LocusSplitHost>
+          </motion.div>
         </main>
       </div>
 
@@ -604,8 +609,12 @@ export function AppShell() {
       {!isSidebarEmbed ? <StageMounts standby={isStandByMode}/> : null}
       {!isSidebarEmbed ? <MiniPlayer /> : null}
 
-      {/* Persistent Global Floating PDF Mini-Window (Stays active across routes) */}
-      {!isSidebarEmbed ? <PdfFloatingWindow /> : null}
+      {/* Persistent Global Floating PDF Mini-Window (Lazy-mounted only when popped out) */}
+      {!isSidebarEmbed && floatingPdfId !== null ? (
+        <Suspense fallback={null}>
+          <LazyPdfFloatingWindow />
+        </Suspense>
+      ) : null}
 
       {/* Global Ctrl/Cmd + K Command Palette */}
       <CommandPalette

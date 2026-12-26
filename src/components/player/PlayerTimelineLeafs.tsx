@@ -48,6 +48,7 @@ export const PlayerTimelineBar = memo(function PlayerTimelineBar({
 }: PlayerTimelineBarProps) {
   const scrubRef = useRef<HTMLDivElement | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [openClusterKey, setOpenClusterKey] = useState<string | null>(null);
   const [hoverTime, setHoverTime] = useState<{ sec: number; pct: number } | null>(
     null,
   );
@@ -58,6 +59,58 @@ export const PlayerTimelineBar = memo(function PlayerTimelineBar({
   const vjsBuffer = useLocusVideoPlayer(selectBuffer);
 
   const effectiveDuration = duration > 0 ? duration : fallbackDuration;
+
+  type TimelineMarkerItem =
+    | { id: string; kind: 'note'; ts: number; note: VideoNote }
+    | { id: string; kind: 'revision'; ts: number };
+
+  const markerClusters = useMemo(() => {
+    if (effectiveDuration <= 0) return [];
+    const items: TimelineMarkerItem[] = [
+      ...notes.map((note) => ({
+        id: `note-${note.id}`,
+        kind: 'note' as const,
+        ts: Math.max(0, note.timestamp_sec),
+        note,
+      })),
+      ...revisionTimestamps.map((ts, idx) => ({
+        id: `rev-${ts}-${idx}`,
+        kind: 'revision' as const,
+        ts: Math.max(0, ts),
+      })),
+    ].sort((a, b) => a.ts - b.ts);
+
+    const clusters: Array<{
+      key: string;
+      anchorTs: number;
+      pct: number;
+      items: TimelineMarkerItem[];
+      hasRevision: boolean;
+      hasFlaggedNote: boolean;
+    }> = [];
+
+    for (const item of items) {
+      const prev = clusters[clusters.length - 1];
+      if (prev && item.ts - prev.anchorTs <= 3) {
+        prev.items.push(item);
+        if (item.kind === 'revision') prev.hasRevision = true;
+        if (item.kind === 'note' && item.note.is_revision_flagged) {
+          prev.hasFlaggedNote = true;
+        }
+      } else {
+        const pct = Math.min(98, Math.max(2, (item.ts / effectiveDuration) * 100));
+        clusters.push({
+          key: item.id,
+          anchorTs: item.ts,
+          pct,
+          items: [item],
+          hasRevision: item.kind === 'revision',
+          hasFlaggedNote: item.kind === 'note' && Boolean(item.note.is_revision_flagged),
+        });
+      }
+    }
+    return clusters;
+  }, [effectiveDuration, notes, revisionTimestamps]);
   const progressPct =
     effectiveDuration > 0
       ? Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100))
@@ -274,56 +327,124 @@ export const PlayerTimelineBar = memo(function PlayerTimelineBar({
           )}
         />
 
-        {effectiveDuration > 0
-          ? notes.map((note) => {
-              const pct = Math.min(
-                99,
-                Math.max(1, (note.timestamp_sec / effectiveDuration) * 100),
-              );
-              return (
-                <button
-                  key={note.id}
-                  type="button"
-                  title={`Note at ${formatTimestamp(note.timestamp_sec)}`}
-                  aria-label={`Jump to note at ${formatTimestamp(note.timestamp_sec)}`}
-                  onPointerDown={(ev) => ev.stopPropagation()}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    onSeekTo(note.timestamp_sec);
-                  }}
-                  style={{ left: `${pct}%` }}
-                  className={cn(
-                    'absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black transition-transform hover:scale-150',
-                    note.is_revision_flagged ? 'bg-amber-400' : 'bg-cyan-300',
-                  )}
-                />
-              );
-            })
-          : null}
+        {markerClusters.map((cluster) => {
+          const isMulti = cluster.items.length > 1;
+          const isChooserOpen = openClusterKey === cluster.key;
+          const pillTone = cluster.hasRevision
+            ? 'bg-rose-400 text-black'
+            : cluster.hasFlaggedNote
+              ? 'bg-amber-400 text-black'
+              : 'bg-cyan-300 text-black';
+          return (
+            <div
+              key={cluster.key}
+              style={{ left: `${cluster.pct}%` }}
+              className="pointer-events-none absolute top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+            >
+              <button
+                type="button"
+                data-testid={isMulti ? 'timeline-marker-cluster' : 'timeline-marker-single'}
+                title={
+                  isMulti
+                    ? `${cluster.items.length} markers near ${formatTimestamp(cluster.anchorTs)}`
+                    : cluster.items[0].kind === 'revision'
+                      ? `Exam Flag at ${formatTimestamp(cluster.anchorTs)}`
+                      : `Note at ${formatTimestamp(cluster.anchorTs)}`
+                }
+                aria-label={
+                  isMulti
+                    ? `Open ${cluster.items.length} markers near ${formatTimestamp(cluster.anchorTs)}`
+                    : `Jump to marker at ${formatTimestamp(cluster.anchorTs)}`
+                }
+                aria-expanded={isMulti ? isChooserOpen : undefined}
+                onPointerDown={(ev) => ev.stopPropagation()}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  if (!isMulti) {
+                    setOpenClusterKey(null);
+                    onSeekTo(cluster.anchorTs);
+                    return;
+                  }
+                  setOpenClusterKey((prev) =>
+                    prev === cluster.key ? null : cluster.key,
+                  );
+                }}
+                className="pointer-events-auto flex h-7 w-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-full transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                {isMulti ? (
+                  <span
+                    className={cn(
+                      'inline-flex h-5 min-w-[22px] items-center justify-center rounded-full border border-black px-1 font-mono text-[10px] font-bold leading-none shadow-md',
+                      pillTone,
+                    )}
+                  >
+                    {cluster.items.length}
+                  </span>
+                ) : (
+                  <span
+                    className={cn(
+                      'h-3 w-3 rounded-full border border-black shadow-sm',
+                      pillTone,
+                    )}
+                  />
+                )}
+              </button>
 
-        {effectiveDuration > 0
-          ? revisionTimestamps.map((ts, idx) => {
-              const pct = Math.min(
-                99,
-                Math.max(1, (ts / effectiveDuration) * 100),
-              );
-              return (
-                <button
-                  key={`${ts}-${idx}`}
-                  type="button"
-                  title={`Exam Flag at ${formatTimestamp(ts)}`}
-                  aria-label={`Jump to exam flag at ${formatTimestamp(ts)}`}
+              {isMulti && isChooserOpen ? (
+                <div
+                  data-testid="timeline-cluster-chooser"
                   onPointerDown={(ev) => ev.stopPropagation()}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    onSeekTo(ts);
-                  }}
-                  style={{ left: `${pct}%` }}
-                  className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black bg-rose-400 transition-transform hover:scale-150"
-                />
-              );
-            })
-          : null}
+                  onClick={(ev) => ev.stopPropagation()}
+                  className="pointer-events-auto absolute bottom-8 left-1/2 z-50 w-56 -translate-x-1/2 rounded-locus-md border border-white/15 bg-[#0c0e14]/96 p-1.5 text-left text-xs text-white shadow-2xl backdrop-blur-md"
+                >
+                  <div className="mb-1 flex items-center justify-between px-1.5 text-[10px] font-semibold tracking-wider text-white/60 uppercase">
+                    <span>{cluster.items.length} markers (±3s)</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenClusterKey(null)}
+                      className="rounded px-1 text-white/70 hover:bg-white/15 hover:text-white"
+                      aria-label="Close marker chooser"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                    {cluster.items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setOpenClusterKey(null);
+                          onSeekTo(item.ts);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-locus-sm px-2 py-1.5 text-left text-white/90 transition hover:bg-white/15"
+                      >
+                        <span
+                          className={cn(
+                            'h-2 w-2 shrink-0 rounded-full',
+                            item.kind === 'revision'
+                              ? 'bg-rose-400'
+                              : item.note.is_revision_flagged
+                                ? 'bg-amber-400'
+                                : 'bg-cyan-300',
+                          )}
+                        />
+                        <span className="shrink-0 font-mono text-[10px] text-white/70 tabular-nums">
+                          {formatTimestamp(item.ts)}
+                        </span>
+                        <span className="truncate text-[11px]">
+                          {item.kind === 'revision'
+                            ? 'Exam Flag'
+                            : item.note.content_md.trim() || 'Timestamp Note'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
