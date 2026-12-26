@@ -19,6 +19,7 @@ export function useStudyPipTimer(intentionTitle: string) {
   const [pipUnsupported, setPipUnsupported] = useState(false);
 
   const docPipWinRef = useRef<Window | null>(null);
+  const docPipCleanupRef = useRef<(() => void) | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const intentionRef = useRef(intentionTitle);
@@ -89,6 +90,8 @@ export function useStudyPipTimer(intentionTitle: string) {
   }, [isPipOpen, formattedTime, modeLabel, isRunning]);
 
   const closePip = useCallback(() => {
+    docPipCleanupRef.current?.();
+    docPipCleanupRef.current = null;
     if (docPipWinRef.current && !docPipWinRef.current.closed) {
       docPipWinRef.current.close();
     }
@@ -186,15 +189,22 @@ export function useStudyPipTimer(intentionTitle: string) {
         btnEl.style.cursor = 'pointer';
         btnEl.style.background = accentColor;
         btnEl.style.color = '#FFFFFF';
-        btnEl.addEventListener('click', () => {
+        const onToggleClick = () => {
           usePomodoroStore.getState().toggleRun();
-        });
-
-        pipWin.document.body.append(modeEl, timeEl, goalEl, btnEl);
-        pipWin.addEventListener('pagehide', () => {
+        };
+        const onPageHide = () => {
+          docPipCleanupRef.current = null;
           docPipWinRef.current = null;
           setIsPipOpen(false);
-        });
+        };
+        btnEl.addEventListener('click', onToggleClick);
+
+        pipWin.document.body.append(modeEl, timeEl, goalEl, btnEl);
+        pipWin.addEventListener('pagehide', onPageHide, { once: true });
+        docPipCleanupRef.current = () => {
+          btnEl.removeEventListener('click', onToggleClick);
+          pipWin.removeEventListener('pagehide', onPageHide);
+        };
         setIsPipOpen(true);
         setPipUnsupported(false);
         return;

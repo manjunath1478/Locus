@@ -4,11 +4,10 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import webpush from 'npm:web-push@3.6.7';
+import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+const EXTRA_CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
 interface PushRow {
@@ -21,13 +20,15 @@ interface PushRow {
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return handleCorsPreflight(req);
   }
+
+  const corsHeaders = buildCorsHeaders(req, EXTRA_CORS_HEADERS);
 
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ ok: false, error: 'Method Not Allowed' }), {
       status: 405,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 
@@ -41,7 +42,7 @@ Deno.serve(async (req: Request) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return new Response(JSON.stringify({ ok: false, error: 'Missing Supabase server env' }), {
       status: 500,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 
@@ -50,7 +51,7 @@ Deno.serve(async (req: Request) => {
       JSON.stringify({ ok: false, skipped: true, reason: 'Push keys not configured' }),
       {
         status: 200,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       },
     );
   }
@@ -79,14 +80,14 @@ Deno.serve(async (req: Request) => {
     if (!token) {
       return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
         status: 401,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
     const { data: userData, error: userErr } = await admin.auth.getUser(token);
     if (userErr || !userData.user) {
       return new Response(JSON.stringify({ ok: false, error: 'Invalid session' }), {
         status: 401,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
     targetUserId = userData.user.id;
@@ -104,7 +105,7 @@ Deno.serve(async (req: Request) => {
   if (subErr) {
     return new Response(JSON.stringify({ ok: false, error: subErr.message }), {
       status: 500,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 
@@ -162,7 +163,7 @@ Deno.serve(async (req: Request) => {
     }),
     {
       status: 200,
-      headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     },
   );
 });

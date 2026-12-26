@@ -9,7 +9,10 @@ export function OfflineIndicator() {
   useEffect(() => {
     if (isOnline) {
       setDismissed(false);
+      return;
     }
+    const timer = window.setTimeout(() => setDismissed(true), 6000);
+    return () => window.clearTimeout(timer);
   }, [isOnline]);
 
   if (isOnline || dismissed) {
@@ -21,7 +24,7 @@ export function OfflineIndicator() {
       role="status"
       aria-live="polite"
       data-testid="offline-indicator"
-      className="fixed bottom-[76px] left-3 z-30 flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-locus-md border border-amber-500/40 bg-amber-950/90 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md sm:bottom-4 sm:left-4"
+      className="fixed top-[60px] right-3 z-30 flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-locus-md border border-amber-500/40 bg-amber-950/90 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-lg backdrop-blur-md sm:top-[64px] sm:right-4"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
       <span className="truncate">Offline Mode — Serving cached notes, PDFs, and ambient audio.</span>

@@ -36,7 +36,7 @@ export async function projectsFor(userId: string, workspace: string, cloud: bool
   if (cloud && !isTableKnownMissing('ai_projects')) {
     const { data, error } = await supabase
       .from('ai_projects')
-      .select('*')
+      .select('id, user_id, workspace, updated_at, data')
       .eq('user_id', userId)
       .eq('workspace', workspace);
     if (error) {

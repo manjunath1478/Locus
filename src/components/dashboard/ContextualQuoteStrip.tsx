@@ -45,7 +45,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
       try {
         const { data, error } = await supabase
           .from('study_preferences')
-          .select('*')
+          .select('user_id, mantra, favorite, changed')
           .eq('user_id', user)
           .maybeSingle();
         if (cancelled) return;

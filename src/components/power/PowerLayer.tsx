@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { ambientSynth, sounds } from '@/lib/audio/ambientSynth';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
 import { usePomodoroStore } from '@/stores/usePomodoroStore';
 import { useBatchStore } from '@/stores/useBatchStore';
@@ -120,6 +121,9 @@ export function Revisit({ course, path }: { course: string; path: string }) {
 export function SyncBadge() {
   const [online, change] = useState(navigator.onLine);
   const state = useBatchStore((s) => s.syncState);
+  const isDemoMode = useAuthStore((s) => s.isDemoMode);
+  const hasUser = useAuthStore((s) => Boolean(s.user));
+  const isLocalOnly = isDemoMode || !hasUser;
   useEffect(() => {
     const update = () => change(navigator.onLine);
     window.addEventListener('online', update);
@@ -130,16 +134,18 @@ export function SyncBadge() {
     };
   }, []);
   return (
-    <small className="pulse-label" title="Course sync">
+    <small className="pulse-label" title={isLocalOnly ? 'Local-first Dexie storage' : 'Course sync'}>
       {!online || state === 'offline'
         ? 'Offline'
-        : state === 'saved'
-          ? 'Synced ✓'
-          : state === 'saving'
-            ? 'Saving…'
-            : state === 'error' || state === 'migration-pending'
-              ? 'Sync pending'
-              : 'Local'}
+        : isLocalOnly
+          ? 'Local'
+          : state === 'saved'
+            ? 'Synced ✓'
+            : state === 'saving'
+              ? 'Saving…'
+              : state === 'error' || state === 'migration-pending'
+                ? 'Sync pending'
+                : 'Local'}
     </small>
   );
 }

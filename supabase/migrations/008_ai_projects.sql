@@ -7,6 +7,7 @@ create table if not exists public.ai_projects (
 );
 create index if not exists ai_projects_owner on public.ai_projects(user_id,workspace);
 alter table public.ai_projects enable row level security;
+drop policy if exists "Manage own projects" on public.ai_projects;
 create policy "Manage own projects" on public.ai_projects for all to authenticated
 using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 alter table public.ai_playground_threads add column if not exists project_id uuid references public.ai_projects(id) on delete set null,

@@ -677,18 +677,36 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
   const latestAssistant = [...turns].reverse().find((t) => t.role === 'assistant');
 
   return createPortal(
-    <LiquidGlassSurface
-      activeGlow={['speaking', 'thinking', 'listening'].includes(runtimeState) || audioLevel > 0.1}
-      ref={panelRef}
-      role="dialog"
-      aria-label={`${displayName} Co-Pilot`}
-      data-testid="lumi-popover"
-      data-mode-name={mode}
-      className="fixed z-[10001] flex max-h-[calc(100dvh-24px)] w-[min(410px,calc(100vw-20px))] flex-col gap-2.5 overflow-hidden rounded-locus-lg p-3.5 text-[13px] text-[var(--text-primary)]"
-      style={{
-        boxShadow: `0 24px 60px -12px rgba(0,0,0,0.45), 0 0 0 1px ${auraMeta.soft}`,
-      }}
-    >
+    <>
+      <div
+        aria-hidden="true"
+        data-testid="lumi-backdrop"
+        onClick={onClose}
+        className={cn(
+          'fixed inset-0 z-[10000] transition-opacity duration-200',
+          liveVoiceCall
+            ? 'bg-black/60 backdrop-blur-md'
+            : 'bg-black/25 backdrop-blur-[2px]',
+        )}
+      />
+      <LiquidGlassSurface
+        activeGlow={['speaking', 'thinking', 'listening'].includes(runtimeState) || audioLevel > 0.1}
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${displayName} Co-Pilot`}
+        data-testid="lumi-popover"
+        data-mode-name={mode}
+        className={cn(
+          'fixed z-[10001] flex max-h-[calc(100dvh-24px)] w-[min(410px,calc(100vw-20px))] flex-col gap-2.5 overflow-hidden rounded-locus-lg p-3.5 text-[13px] text-[var(--text-primary)]',
+          liveVoiceCall
+            ? '!bg-[#FDFCF8] dark:!bg-[#090A0E]'
+            : '!bg-[#FDFCF8]/95 dark:!bg-[#0B0C10]/95',
+        )}
+        style={{
+          boxShadow: `0 24px 60px -12px rgba(0,0,0,0.55), 0 0 0 1px ${auraMeta.soft}`,
+        }}
+      >
       {/* Decluttered Header */}
       <header className="flex items-center gap-2 border-b border-slate-200/80 pb-2.5 dark:border-white/[0.08]">
         <div className="shrink-0">
@@ -1085,7 +1103,8 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           </form>
         </footer>
       )}
-    </LiquidGlassSurface>,
+      </LiquidGlassSurface>
+    </>,
     document.body,
   );
 }
