@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useNotificationStore } from '@/stores/useNotificationStore';
 
 export type SmartToastTone = 'success' | 'info' | 'accent' | 'error';
 
@@ -34,6 +35,11 @@ export function pushSmartToast(
   options?: SmartToastOptions,
 ): string {
   const id = `toast-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    useNotificationStore.getState().addNotification({ message, tone, source: 'system' });
+  } catch {
+    // ignore store hydration race
+  }
   activeToasts = [
     ...activeToasts.slice(-2),
     {
@@ -79,7 +85,7 @@ export function SmartToastViewport() {
     <div
       aria-live="polite"
       data-testid="smart-toast-viewport"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 z-[120] flex flex-col items-center gap-2 px-4"
+      className="pointer-events-none fixed inset-x-0 top-[max(4rem,calc(env(safe-area-inset-top)+3.5rem))] z-[120] flex flex-col items-center gap-2 px-4"
     >
       {toasts.map((toast) => (
         <div

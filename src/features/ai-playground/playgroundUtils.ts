@@ -197,8 +197,11 @@ export function extractMessageArtifact(content: string): DetectedMessageArtifact
 
   const codeMatch = /```([\w+-]*)\n([\s\S]*?)```/.exec(clean);
   if (codeMatch) {
-    const lines = codeMatch[2].split('\n').length;
-    if (lines >= 12) {
+    const codeContent = codeMatch[2];
+    const lines = codeContent.split('\n').length;
+    // Count non-empty lines to be more lenient
+    const nonEmptyLines = codeContent.split('\n').filter((l) => l.trim().length > 0).length;
+    if (lines >= 12 || nonEmptyLines >= 8) {
       const lang = codeMatch[1] || 'code';
       return {
         kind: 'code',

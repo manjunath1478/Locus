@@ -1,6 +1,5 @@
-import {SelectionAIBar} from '@/components/ai/SelectionAIBar';
-import {SpotlightAIBar} from '@/components/ai/SpotlightAIBar';
-import { LumiActionToastViewport } from '@/components/lumi/LumiActionToast';
+import { SelectionAIBar } from '@/components/ai/SelectionAIBar';
+import { SpotlightAIBar } from '@/components/ai/SpotlightAIBar';
 import { LumiPopover } from '@/components/lumi/LumiPopover';
 
 export function LocusCompanionDrawer({
@@ -12,8 +11,9 @@ export function LocusCompanionDrawer({
 }) {
   return (
     <>
-      <SelectionAIBar/><SpotlightAIBar/><LumiPopover open={open} onClose={onClose} />
-      <LumiActionToastViewport />
+      <SelectionAIBar />
+      <SpotlightAIBar />
+      <LumiPopover open={open} onClose={onClose} />
     </>
   );
 }

@@ -78,7 +78,6 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDeskDisplayStore } from '@/stores/useDeskDisplayStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
-import { PLAYBACK_SPEEDS, usePlayerStore } from '@/stores/usePlayerStore';
 import { usePomodoroStore } from '@/stores/usePomodoroStore';
 import { LocalAiSettings } from '@/components/settings/LocalAiSettings';
 import { VideoPlayerSettingsCard } from '@/components/settings/VideoPlayerSettingsCard';
@@ -330,8 +329,7 @@ export function SettingsPage() {
   const setUse24HourClock = useDeskDisplayStore((s) => s.setUse24HourClock);
 
   // Player & Pomodoro
-  const playbackRate = usePlayerStore((s) => s.playbackRate);
-  const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
+
   const autoPauseVideo = usePomodoroStore((s) => s.autoPauseVideo);
   const setAutoPauseVideo = usePomodoroStore((s) => s.setAutoPauseVideo);
   const universeAnimationMode = useUniverseStore((s) => s.animationMode);
@@ -1515,9 +1513,6 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
                   />
                 </div>
               </GlassCard>
-
-              {/* Categorized 18-Font Library + Scope & Scale Controls */}
-              <FontLibraryPanel />
             </div>
           ) : null}
 
@@ -1875,36 +1870,8 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
                     </button>
                   </div>
 
-                  {/* Playback Speed & Daily Study Goal */}
-                  <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
-                    <div>
-                      <p className="text-sm font-medium text-[var(--text-primary)]">
-                        Default Lecture Speed
-                      </p>
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {PLAYBACK_SPEEDS.map((speed) => {
-                          const active = Math.abs(playbackRate - speed) < 0.01;
-                          return (
-                            <button
-                              key={speed}
-                              type="button"
-                              data-testid={`speed-btn-${speed}`}
-                              aria-pressed={active}
-                              onClick={() => setPlaybackRate(speed)}
-                              className={cn(
-                                'min-h-[34px] rounded-locus-sm border px-2.5 font-mono text-xs tabular-nums transition',
-                                active
-                                  ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]'
-                                  : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                              )}
-                            >
-                              {speed}x
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
+                  {/* Daily Study Goal (Playback speed lives in Batchify Video Player card above) */}
+                  <div className="pt-1">
                     <div>
                       <label
                         htmlFor="daily-goal-mins-input"

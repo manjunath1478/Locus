@@ -35,6 +35,7 @@ const LazyAnalyticsPage = lazy(() => import('@/pages/Analytics'));
 const LazyAIStudioPage = lazy(() => import('@/pages/AIStudio'));
 const LazyToolsPage = lazy(() => import('@/pages/Tools'));
 const LazySettingsPage = lazy(() => import('@/pages/Settings'));
+const LazyNotificationsPage = lazy(() => import('@/pages/Notifications'));
 const LazyThemeCreatorPage = lazy(() => import('@/pages/ThemeCreator'));
 const LazyDeskDisplayPage = lazy(() => import('@/pages/DeskDisplay'));
 
@@ -529,6 +530,18 @@ const settingsRoute = createRoute({
   },
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/notifications',
+  component: function NotificationsRouteView() {
+    return (
+      <RouteSuspense>
+        <LazyNotificationsPage />
+      </RouteSuspense>
+    );
+  },
+});
+
 const themeCreatorRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/themes/create',
@@ -619,6 +632,7 @@ const routeTree = rootRoute.addChildren([
   aiAliasRoute,
   toolsRoute,
   settingsRoute,
+  notificationsRoute,
   themeCreatorRoute,
   standbyRoute,
   deskDisplayRoute,

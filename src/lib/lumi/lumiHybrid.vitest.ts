@@ -1,12 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizeLatexDelimiters } from '@/components/ai-studio/AIMathMarkdown';
 import { createExecutionContext, executeLumiActions } from '@/lib/lumi/actionRegistry';
+import { clearLumiActionMemory } from '@/lib/lumi/actionMemory';
 import {
+  applySelfCorrection,
   parseDurationMinutes,
   parseTier1Command,
   splitChainedCommands,
 } from '@/lib/lumi/commandEngine';
-import { findBestEntityMatch, normalizeTranscript, scoreFuzzyMatch } from '@/lib/lumi/fuzzyMatch';
+import {
+  damerauLevenshteinDistance,
+  findBestEntityMatch,
+  findTopEntityMatches,
+  normalizeTranscript,
+  scoreFuzzyMatch,
+} from '@/lib/lumi/fuzzyMatch';
 import { toPhoneticTtsText } from '@/lib/lumi/phoneticTts';
 import { parseLumiResponse } from '@/lib/lumi/tier2Client';
 import {
@@ -281,5 +289,151 @@ describe('3-Tier Indian Voice Cascade & LaTeX Delimiter Normalizer', () => {
     expect(next.personality).toBe('focused-coach');
     expect(next.speechRate).toBe(1.2);
     expect(next.studioVoiceEnabled).toBe(false);
+  });
+});
+
+describe('Natural Meta Muse–style Automation (Phases 1–4 Adversarial Suite)', () => {
+  afterEach(() => {
+    clearLumiActionMemory();
+  });
+
+  it('counts adjacent transpositions as cost 1 and repairs misspelled verbs & routes', () => {
+    expect(damerauLevenshteinDistance('opne', 'open')).toBe(1);
+    expect(damerauLevenshteinDistance('btach', 'batch')).toBe(1);
+
+    const res1 = parseTier1Command('opne btaches', 'en');
+    expect(res1.matched).toBe(true);
+    expect(res1.actions[0].actionId).toBe('nav.go');
+    expect(res1.actions[0].params.path).toBe('/batches');
+
+    const res2 = parseTier1Command('strt pomdoro 25 min', 'en');
+    expect(res2.matched).toBe(true);
+    expect(res2.actions[0].actionId).toBe('focus.start');
+    expect(res2.actions[0].params.minutes).toBe(25);
+  });
+
+  it('normalizes spoken durations, fillers, and Hinglish/Kanglish trailing verbs', () => {
+    const halfHour = parseTier1Command('um bro can you start half an hour focus timer', 'en');
+    expect(halfHour.matched).toBe(true);
+    expect(halfHour.actions[0].actionId).toBe('focus.start');
+    expect(halfHour.actions[0].params.minutes).toBe(30);
+
+    const dedh = parseTier1Command('dedh ghanta timer shuru karo', 'hinglish');
+    expect(dedh.matched).toBe(true);
+    expect(dedh.actions[0].actionId).toBe('focus.start');
+    expect(dedh.actions[0].params.minutes).toBe(90);
+
+    const kan = parseTier1Command('batchify thorsu', 'kanglish');
+    expect(kan.matched).toBe(true);
+    expect(kan.actions[0].actionId).toBe('nav.go');
+    expect(kan.actions[0].params.path).toBe('/batches');
+
+    const taskKal = parseTier1Command('add task OS lab kal', 'hinglish');
+    expect(taskKal.matched).toBe(true);
+    expect(taskKal.actions[0].actionId).toBe('tasks.create');
+    expect(taskKal.actions[0].params.dueAt).toBe('tomorrow');
+  });
+
+  it('resolves mid-sentence self-corrections cleanly', () => {
+    expect(applySelfCorrection('add task DSA lab actually DBMS lab')).toBe('add task DBMS lab');
+
+    const timerFix = parseTier1Command('set timer for 20 actually make it 45', 'en');
+    expect(timerFix.matched).toBe(true);
+    expect(timerFix.actions[0].actionId).toBe('focus.start');
+    expect(timerFix.actions[0].params.minutes).toBe(45);
+
+    const taskFix = parseTier1Command('add task DSA lab actually DBMS lab', 'en');
+    expect(taskFix.matched).toBe(true);
+    expect(taskFix.actions[0].actionId).toBe('tasks.create');
+    expect(taskFix.actions[0].params.title).toBe('DBMS lab');
+  });
+
+  it('surfaces inline disambiguation chips on ambiguous two-batch ties instead of guessing', () => {
+    useBatchStore.setState({
+      batches: {
+        'os-1': {
+          id: 'os-1',
+          user_id: 'u1',
+          workspace_ids: ['ws-exam'],
+          playlist_id: null,
+          title: 'OS Unit 1',
+          channel_title: 'Neso',
+          thumbnail_url: null,
+          linked_folder_id: null,
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+        'os-2': {
+          id: 'os-2',
+          user_id: 'u1',
+          workspace_ids: ['ws-exam'],
+          playlist_id: null,
+          title: 'OS Unit 2',
+          channel_title: 'Neso',
+          thumbnail_url: null,
+          linked_folder_id: null,
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      videosByBatch: {},
+    });
+
+    const top = findTopEntityMatches('OS Unit', Object.values(useBatchStore.getState().batches), (b) => b.title);
+    expect(top.isAmbiguous).toBe(true);
+    expect(top.matches).toHaveLength(2);
+
+    const parsed = parseTier1Command('open OS Unit', 'en');
+    expect(parsed.matched).toBe(true);
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.disambiguation?.options).toHaveLength(2);
+    expect(parsed.disambiguation?.options.map((o) => o.label)).toEqual(['OS Unit 1', 'OS Unit 2']);
+  });
+
+  it('deduplicates rapid double-emitted mutations and supports natural "undo that" via ring buffer', async () => {
+    const ctx = createExecutionContext(() => {});
+    const first = await executeLumiActions(
+      [{ actionId: 'tasks.create', params: { title: 'Muse Idempotent Task' } }],
+      ctx,
+    );
+    expect(first.allVerified).toBe(true);
+    expect(first.riskTier).toBe('undoable');
+
+    // Rapid duplicate within 10s window should be skipped without creating a 2nd row
+    const dup = await executeLumiActions(
+      [{ actionId: 'tasks.create', params: { title: 'Muse Idempotent Task' } }],
+      ctx,
+    );
+    expect(dup.skippedDuplicateCount).toBe(1);
+    const matches = Object.values(useCommandStore.getState().tasksById).filter(
+      (t) => t.title === 'Muse Idempotent Task',
+    );
+    expect(matches).toHaveLength(1);
+
+    // Natural "undo that" command rolls back the recorded action
+    const undoCmd = parseTier1Command('undo that', 'en');
+    expect(undoCmd.matched).toBe(true);
+    expect(undoCmd.actions[0].actionId).toBe('lumi.undoLast');
+
+    const undoReport = await executeLumiActions(undoCmd.actions, ctx);
+    expect(undoReport.allVerified).toBe(true);
+    const afterUndo = Object.values(useCommandStore.getState().tasksById).filter(
+      (t) => t.title === 'Muse Idempotent Task',
+    );
+    expect(afterUndo).toHaveLength(0);
+  });
+
+  it('reports exact partial-failure summaries when a multi-step chain mixes success and failure', async () => {
+    const ctx = createExecutionContext(() => {});
+    const report = await executeLumiActions(
+      [
+        { actionId: 'focus.start', params: { minutes: 25 }, label: 'Start 25m timer' },
+        { actionId: 'unknown.noop', params: {}, label: 'Missing action' },
+      ],
+      ctx,
+    );
+    expect(report.allVerified).toBe(false);
+    expect(report.partialFailureSummary).toContain('Done:');
+    expect(report.partialFailureSummary).toContain('Could not finish:');
   });
 });

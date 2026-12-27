@@ -1,0 +1,1 @@
+npx supabase secrets set FREELLMAPI_BASE_URL="https://locus-freellmapi.onrender.com/v1" FREELLMAPI_API_KEY="freellmapi-924af7dd1361f819bd964223a8690ec86b7883535097e53a"

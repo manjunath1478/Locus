@@ -14,6 +14,14 @@ import { computeHabitStreaks } from '@/lib/habitUtils';
 import { AMBIENT_PRESETS, type AmbientChannelId } from '@/lib/musicUtils';
 import { stripNoteMetaHeader } from '@/lib/noteStudioUtils';
 import { safeJsonParse } from '@/lib/utils';
+import {
+  classifyActionRisk,
+  isDuplicateRecentMutation,
+  markMutationExecuted,
+  recordExecutedActionBatch,
+  undoLastRecordedAction,
+  type LumiRiskTier,
+} from '@/lib/lumi/actionMemory';
 import { findBestEntityMatch } from '@/lib/lumi/fuzzyMatch';
 import { emitLumiBridge, highlightLumiTarget } from '@/lib/lumi/lumiDomBridge';
 import { getUnifiedLanguageMeta } from '@/lib/code-studio/engineRouter';
@@ -115,6 +123,9 @@ export interface ActionFeedStep {
 export interface ExecutedBatchReport {
   steps: ActionFeedStep[];
   allVerified: boolean;
+  riskTier?: LumiRiskTier;
+  partialFailureSummary?: string;
+  skippedDuplicateCount?: number;
   pendingConfirmAction?: PlannedLumiAction;
   mutatedSummary?: string;
   viewRoute?: string;
@@ -2147,6 +2158,19 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
       if (typeof snapshot === 'number') useLumiPreferencesStore.getState().setSpeechRate(snapshot);
     },
   },
+
+  'lumi.undoLast': {
+    id: 'lumi.undoLast',
+    module: 'lumi',
+    label: 'Undo last action',
+    async execute() {
+      const res = await undoLastRecordedAction();
+      return { ok: res.ok, message: res.message };
+    },
+    async verify(res) {
+      return res.ok;
+    },
+  },
 };
 
 export function getActionDefinition(actionId: string): LumiActionDefinition<any> | undefined {
@@ -2177,6 +2201,7 @@ export async function executeLumiActions(
   options: {
     onStepUpdate?: (steps: ActionFeedStep[]) => void;
     allowDestructive?: boolean;
+    bypassIdempotency?: boolean;
   } = {},
 ): Promise<ExecutedBatchReport> {
   const steps: ActionFeedStep[] = planned.map((item, idx) => {
@@ -2194,6 +2219,8 @@ export async function executeLumiActions(
   let lastViewRoute: string | undefined;
   let lastHighlightId: string | undefined;
   let mutatedCount = 0;
+  let skippedDuplicateCount = 0;
+  let highestRisk: LumiRiskTier = 'instant';
 
   options.onStepUpdate?.([...steps]);
 
@@ -2206,6 +2233,10 @@ export async function executeLumiActions(
       continue;
     }
 
+    const risk = classifyActionRisk(def);
+    if (risk === 'confirm') highestRisk = 'confirm';
+    else if (risk === 'undoable' && highestRisk === 'instant') highestRisk = 'undoable';
+
     if (def.destructive && !options.allowDestructive) {
       steps[i] = {
         ...steps[i],
@@ -2216,8 +2247,24 @@ export async function executeLumiActions(
       return {
         steps,
         allVerified: false,
+        riskTier: 'confirm',
         pendingConfirmAction: item,
       };
+    }
+
+    if (
+      !options.bypassIdempotency &&
+      def.undo &&
+      isDuplicateRecentMutation(item.actionId, item.params ?? {}, ctx.workspaceId)
+    ) {
+      skippedDuplicateCount += 1;
+      steps[i] = {
+        ...steps[i],
+        status: 'verified',
+        detail: 'Already done just now (skipped duplicate)',
+      };
+      options.onStepUpdate?.([...steps]);
+      continue;
     }
 
     steps[i] = { ...steps[i], status: 'running' };
@@ -2255,6 +2302,7 @@ export async function executeLumiActions(
       if (execResult.highlightId) lastHighlightId = execResult.highlightId;
 
       if (def.undo) {
+        markMutationExecuted(item.actionId, item.params ?? {}, ctx.workspaceId);
         const snap = execResult.snapshot;
         const undoFn = def.undo;
         undoStack.push(() => undoFn(snap, ctx));
@@ -2272,6 +2320,13 @@ export async function executeLumiActions(
   }
 
   const allVerified = steps.every((s) => s.status === 'verified');
+  const verifiedSteps = steps.filter((s) => s.status === 'verified');
+  const failedSteps = steps.filter((s) => s.status === 'failed');
+  const partialFailureSummary =
+    verifiedSteps.length > 0 && failedSteps.length > 0
+      ? `Done: ${verifiedSteps.map((s) => s.detail || s.label).join(', ')}. Could not finish: ${failedSteps.map((s) => s.detail || s.label).join('; ')}.`
+      : undefined;
+
   const undoAll =
     undoStack.length > 0
       ? async () => {
@@ -2282,13 +2337,25 @@ export async function executeLumiActions(
         }
       : undefined;
 
+  const mutatedSummary =
+    mutatedCount > 1 ? `${mutatedCount} changes applied` : lastMutationSummary;
+
+  if (undoAll && mutatedSummary) {
+    recordExecutedActionBatch({
+      actionIds: planned.map((p) => p.actionId),
+      summary: mutatedSummary,
+      viewRoute: lastViewRoute,
+      undo: undoAll,
+    });
+  }
+
   return {
     steps,
     allVerified,
-    mutatedSummary:
-      mutatedCount > 1
-        ? `${mutatedCount} changes applied`
-        : lastMutationSummary,
+    riskTier: highestRisk,
+    partialFailureSummary,
+    skippedDuplicateCount: skippedDuplicateCount > 0 ? skippedDuplicateCount : undefined,
+    mutatedSummary,
     viewRoute: lastViewRoute,
     highlightId: lastHighlightId,
     undoAll,

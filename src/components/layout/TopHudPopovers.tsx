@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
+  Bell,
   Calendar,
   CalendarClock,
   CheckSquare,
@@ -32,6 +33,7 @@ import { LocusIcon } from '@/components/ui/LocusIcon';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { readAiUsageSnapshotSync, getAiUsageSummary, type AiUsageSummary } from '@/lib/dexie';
 import { computeGlobalStreak } from '@/lib/commandUtils';
+import { useNotificationStore } from '@/stores/useNotificationStore';
 import { useScheduleStore } from '@/stores/useScheduleStore';
 import { doesScheduleBlockOccurOnDate } from '@/lib/scheduleUtils';
 import { useUniverseStore } from '@/stores/useUniverseStore';
@@ -801,8 +803,38 @@ const CONTROL_CENTER_BADGE_COLORS = [
   '#EC4899',
 ];
 
+function ControlCenterNotificationsRow({ onOpen }: { onOpen: () => void }) {
+  const unreadCount = useNotificationStore(
+    (s) => s.items.filter((item) => !item.read).length,
+  );
+  return (
+    <Link
+      to="/notifications"
+      onClick={onOpen}
+      data-testid="control-center-notifications-link"
+      className="mb-2.5 flex items-center justify-between gap-2 rounded-locus-md border border-[rgba(28,25,23,0.08)] bg-[rgba(28,25,23,0.045)] px-3 py-2.5 text-[12px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] dark:border-white/[0.08] dark:bg-white/[0.06]"
+    >
+      <span className="inline-flex items-center gap-2">
+        <Bell className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+        <span>Notifications</span>
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        {unreadCount > 0 ? (
+          <span className="rounded-full bg-[var(--accent-primary)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white">
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>
+        ) : (
+          <span className="text-[11px] font-normal text-[var(--text-muted)]">View all</span>
+        )}
+        <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+      </span>
+    </Link>
+  );
+}
+
 /**
  * macOS-style Control Center popover:
+ * - Notifications center shortcut
  * - #1 Workspace Switcher (Focus Modes)
  * - Quick Focus starter (15m, 25m, 50m)
  * - Quick Music / Ambient toggle
@@ -967,6 +999,9 @@ export function TopHudControlCenter() {
                 Appearance Studio
               </Link>
             </div>
+
+            {/* Notifications Quick Link */}
+            <ControlCenterNotificationsRow onOpen={() => setOpen(false)} />
 
             {/* #1 Top Tile: Workspace Switcher (Focus Modes) */}
             <div

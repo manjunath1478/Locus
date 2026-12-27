@@ -114,6 +114,8 @@ export function classifyRouteUniverse(pathname: string): RouteUniverseClass {
     clean.startsWith('/ai/') ||
     clean === '/settings' ||
     clean.startsWith('/settings/') ||
+    clean === '/notifications' ||
+    clean.startsWith('/notifications/') ||
     clean === '/themes' ||
     clean.startsWith('/themes/') ||
     clean === '/standby' ||

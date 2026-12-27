@@ -14,7 +14,6 @@ import {
   accumulateWatchedDelta,
   resolveAbLoopTarget,
   shouldAutoCompleteWithWatchTime,
-  shouldInterceptEndScreen,
 } from '@/lib/youtube';
 import {
   usePlayerSettingsStore,
@@ -38,7 +37,30 @@ interface YouTubeIframeApiPlayer {
   unloadModule?: (moduleName: string) => void;
   getOption?: (moduleName: string, option: string) => unknown;
   setOption?: (moduleName: string, option: string, value: unknown) => void;
+  setPlaybackRate?: (suggestedRate: number) => void;
   addEventListener?: (event: string, listener: (e: unknown) => void) => void;
+}
+
+function applyYouTubePlaybackRate(
+  adapter: YouTubeAdapter | null,
+  iframe: HTMLIFrameElement | null,
+  rate: number,
+): void {
+  const clamped = Math.max(0.25, Math.min(2, Number.isFinite(rate) ? rate : 1));
+  if (adapter) {
+    try {
+      const ytPlayer = adapter.engine as YouTubeIframeApiPlayer | null;
+      ytPlayer?.setPlaybackRate?.(clamped);
+    } catch {
+      // fallback below
+    }
+    try {
+      adapter.playbackRate = clamped;
+    } catch {
+      // fallback below
+    }
+  }
+  postYouTubeIframeCommand(iframe, 'setPlaybackRate', [clamped]);
 }
 
 interface YouTubeCaptionTrack {
@@ -255,15 +277,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
         isPlayerReadyRef.current = true;
         s.setAdapterReady(true);
         queue.markReady();
-        if (adapterRef.current) {
-          try {
-            adapterRef.current.playbackRate = s.playbackRate;
-          } catch {
-            // ignore
-          }
-        } else {
-          postYouTubeIframeCommand(iframeRef.current, 'setPlaybackRate', [s.playbackRate]);
-        }
+        applyYouTubePlaybackRate(adapterRef.current, iframeRef.current, s.playbackRate);
         return;
       }
 
@@ -385,13 +399,10 @@ export const YouTubeEngine = memo(function YouTubeEngine({
         });
       },
       setPlaybackRate: (rate) => {
+        // Apply immediately for responsive feedback, and also enqueue if player is still hydrating
+        applyYouTubePlaybackRate(adapterRef.current, iframeRef.current, rate);
         queue.enqueue('playbackRate', () => {
-          const adapter = adapterRef.current;
-          if (adapter) {
-            adapter.playbackRate = rate;
-          } else {
-            postYouTubeIframeCommand(iframeRef.current, 'setPlaybackRate', [rate]);
-          }
+          applyYouTubePlaybackRate(adapterRef.current, iframeRef.current, rate);
         });
       },
       setVolume: (vol) => {
@@ -506,36 +517,6 @@ export const YouTubeEngine = memo(function YouTubeEngine({
         });
       }
 
-      if (
-        s.cleanEmbedMode &&
-        !s.endScreenVisible &&
-        shouldInterceptEndScreen(cur, dur) &&
-        dur - cur <= 0.3
-      ) {
-        try {
-          adapter.pause();
-        } catch {
-          postYouTubeIframeCommand(iframeRef.current, 'pauseVideo');
-        }
-        prevTickSecRef.current = null;
-        s.syncTime(dur, dur);
-        s.setPlayingState(false);
-        s.setEndScreenVisible(true);
-        const earnedComplete =
-          completedSentRef.current ||
-          shouldAutoCompleteWithWatchTime({
-            currentSec: dur,
-            durationSec: dur,
-            watchedSec: effectiveWatchedSec,
-            ended: true,
-          });
-        if (earnedComplete) completedSentRef.current = true;
-        onSaveProgressRef.current(dur, earnedComplete ? true : undefined, {
-          silent: false,
-          watchedSeconds: Math.floor(effectiveWatchedSec),
-          durationSec: dur > 0 ? dur : undefined,
-        });
-      }
     }, 250);
 
     const autoSaveTimer = window.setInterval(() => persistCurrentTime(true), 15000);
@@ -615,7 +596,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
             }
           }
           try {
-            adapter.playbackRate = s.playbackRate;
+            applyYouTubePlaybackRate(adapter, iframeRef.current, s.playbackRate);
             adapter.volume = s.volume;
             adapter.muted = s.isMuted;
 
@@ -667,13 +648,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
           }
           s.setAdapterReady(true);
           commandQueueRef.current.markReady();
-          if (adapterRef.current) {
-            try {
-              adapterRef.current.playbackRate = s.playbackRate;
-            } catch {
-              // ignore
-            }
-          }
+          applyYouTubePlaybackRate(adapterRef.current, iframeRef.current, s.playbackRate);
           if (s.pendingSeekSec !== null && adapterRef.current) {
             const cur = adapterRef.current.currentTime;
             if (!Number.isFinite(cur) || Math.abs(cur - s.pendingSeekSec) > 2) {
@@ -694,6 +669,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
           if (!s.hasStarted || (cleanEmbedMode && !s.isPlaying)) return;
           s.setPlayingState(true);
           s.setBuffering(false);
+          applyYouTubePlaybackRate(adapterRef.current, iframeRef.current, s.playbackRate);
           applyYouTubeCaptions(
             adapterRef.current,
             Boolean(s.captionsEnabled),

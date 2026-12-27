@@ -1,12 +1,27 @@
 import { detectsSevereDistress } from '@/lib/ai/prompts';
 import type { PlannedLumiAction } from '@/lib/lumi/actionRegistry';
-import { findBestEntityMatch, normalizeTranscript } from '@/lib/lumi/fuzzyMatch';
+import {
+  damerauLevenshteinDistance,
+  findBestEntityMatch,
+  findTopEntityMatches,
+  normalizeTranscript,
+} from '@/lib/lumi/fuzzyMatch';
 import { toPhoneticTtsText } from '@/lib/lumi/phoneticTts';
 import type { LumiVoiceLanguageId } from '@/stores/lumiPreferencesStore';
 import { useBatchStore } from '@/stores/useBatchStore';
 import { useHabitStore } from '@/stores/useHabitStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { usePlayerStore } from '@/stores/usePlayerStore';
+
+export interface LumiDisambiguationOption {
+  label: string;
+  command: string;
+}
+
+export interface LumiDisambiguationPrompt {
+  prompt: string;
+  options: LumiDisambiguationOption[];
+}
 
 export interface Tier1ParseResult {
   matched: boolean;
@@ -15,6 +30,7 @@ export interface Tier1ParseResult {
   displayReply: string;
   spokenReply: string;
   ttsText: string;
+  disambiguation?: LumiDisambiguationPrompt;
 }
 
 const ROUTE_SYNONYMS: ReadonlyArray<[RegExp, string]> = [
@@ -167,23 +183,154 @@ function matchRouteTarget(text: string): string | null {
   return null;
 }
 
+function canonicalDueWord(word: string): string {
+  const w = word.toLowerCase().replace(/^next\s+/, '');
+  if (w === 'kal' || w === 'naale' || w === 'nale') return 'tomorrow';
+  if (w === 'aaj' || w === 'ivattu' || w === 'tonight') return 'today';
+  return w;
+}
+
 function extractDuePhrase(text: string): { cleanText: string; dueAt?: string } {
   const m =
-    /\b(?:for|by|on|due)\s+(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.exec(
+    /\b(?:for|by|on|due)\s+(today|tomorrow|tonight|kal|aaj|naale|nale|ivattu|(?:next\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i.exec(
       text,
     );
   if (!m) {
-    const bare = /\b(today|tomorrow)\b/i.exec(text);
+    const bare = /\b(today|tomorrow|tonight|kal|aaj|naale|nale|ivattu)\b/i.exec(text);
     if (!bare) return { cleanText: text.trim() };
     return {
       cleanText: text.replace(bare[0], '').replace(/\s+/g, ' ').trim(),
-      dueAt: bare[1].toLowerCase(),
+      dueAt: canonicalDueWord(bare[1]),
     };
   }
   return {
     cleanText: text.replace(m[0], '').replace(/\s+/g, ' ').trim(),
-    dueAt: m[1].toLowerCase(),
+    dueAt: canonicalDueWord(m[1]),
   };
+}
+
+const CORRECTION_PIVOT_RE =
+  /\s+(?:actually|no\s+wait|wait\s+no|sorry\s+i\s+meant|i\s+meant?|nahi\s+wait|illa\s+wait)\b[,:]?\s+/i;
+
+/**
+ * Resolves mid-sentence self-corrections like
+ * "add task DSA lab actually DBMS lab" -> "add task DBMS lab"
+ * or "set timer for 20 actually make it 45" -> "set timer for 45 minutes".
+ */
+export function applySelfCorrection(input: string): string {
+  const match = CORRECTION_PIVOT_RE.exec(input);
+  if (!match || match.index === undefined) return input;
+  const before = input.slice(0, match.index).trim();
+  const after = input.slice(match.index + match[0].length).trim();
+  if (!after) return before;
+
+  // If the trailing clause is already a complete command, prefer it directly.
+  if (
+    OPEN_VERBS.test(after) ||
+    PLAY_VERBS.test(after) ||
+    PAUSE_VERBS.test(after) ||
+    COMPLETE_VERBS.test(after) ||
+    ADD_VERBS.test(after) ||
+    /^(?:set|switch|change|delete|remove|reset|undo|rewind|forward|jump)\b/i.test(after)
+  ) {
+    return after;
+  }
+
+  // Duration override on timer/focus command: "set timer for 20 actually make it 45"
+  if (FOCUS_OR_TIMER_INTENT_RE.test(before)) {
+    const cleanedAfter = after.replace(/^(?:make\s+it|change\s+(?:it\s+)?to|set\s+(?:it\s+)?to)\s+/i, '').trim();
+    const explicitMins = parseDurationMinutes(cleanedAfter);
+    if (explicitMins !== null) return `start ${explicitMins} minutes focus timer`;
+    const bareNum = /^(\d+(?:\.\d+)?)$/.exec(cleanedAfter);
+    if (bareNum) return `start ${Math.max(1, Math.min(180, Math.round(Number(bareNum[1]))))} minutes focus timer`;
+  }
+
+  // Slot replacement on add/create/open/play/delete commands
+  const prefixMatch =
+    /^((?:add|create|new)\s+(?:a\s+|new\s+)?(?:task|note|habit|sticky(?:\s+note)?|flashcards?)\s+|(?:open|go\s+to|play|start|delete|remove)\s+(?:task\s+|sticky\s+)?)/i.exec(
+      before,
+    );
+  if (prefixMatch) {
+    const cleanedSlot = after.replace(/^(?:make\s+it|change\s+(?:it\s+)?to)\s+/i, '').trim();
+    return `${prefixMatch[1]}${cleanedSlot}`;
+  }
+
+  return after;
+}
+
+const CANONICAL_LEADING_VERBS = [
+  'open',
+  'start',
+  'play',
+  'pause',
+  'stop',
+  'create',
+  'add',
+  'delete',
+  'remove',
+  'complete',
+  'resume',
+  'rewind',
+  'forward',
+  'reset',
+  'undo',
+];
+
+/**
+ * Repairs 1-edit Damerau-Levenshtein typos on the leading command verb
+ * (e.g. "opne batches" -> "open batches", "strt pomodoro 25" -> "start pomodoro 25").
+ */
+function repairLeadingVerb(clause: string): string {
+  const m = /^([a-z]{3,10})(\s+.*)?$/i.exec(clause);
+  if (!m) return clause;
+  const first = m[1].toLowerCase();
+  const rest = m[2] ?? '';
+  if (CANONICAL_LEADING_VERBS.includes(first)) return clause;
+  // Do not rewrite valid Hinglish/Kanglish leading verbs
+  if (/^(?:kholo|dikhao|jao|tegi|toorisu|chalao|shuru|haaku|roko|band|nillisu|banao|jodo|daal|daalo|khatam|aaytu|mugitu|wapas|focus|timer|pomodoro|light|dark|next|jump|skip|save|mark|note|dump|show|check|speak|switch|change|brain|batch|batchify|tasks|notes|library|planner|habits|music|settings)$/i.test(first)) {
+    return clause;
+  }
+  let bestVerb: string | null = null;
+  let bestDist = Infinity;
+  for (const verb of CANONICAL_LEADING_VERBS) {
+    if (Math.abs(verb.length - first.length) > 1) continue;
+    const d = damerauLevenshteinDistance(first, verb);
+    if (d === 1 && d < bestDist) {
+      bestDist = d;
+      bestVerb = verb;
+    }
+  }
+  return bestVerb ? `${bestVerb}${rest}` : clause;
+}
+
+/**
+ * Reorders Hinglish/Kanglish trailing-verb utterances into canonical verb-first form
+ * (e.g. "os notes kholo" -> "open os notes", "timer shuru karo" -> "start timer",
+ * "OS lab task add maadu" -> "add task OS lab").
+ */
+function normalizeTrailingVerbs(clause: string): string {
+  const openTail = /^(.+?)\s+(?:kholo|dikhao|open\s+maad(?:u|i)|tegi|toorisu|खोलो|दिखाओ|ತೆಗಿ|ತೋರಿಸು|ಓಪನ್\s*ಮಾಡು)$/i.exec(clause);
+  if (openTail) return `open ${openTail[1].trim()}`;
+
+  const playTail = /^(.+?)\s+(?:chalao|shuru\s*karo|play\s+maad(?:u|i)|start\s+maad(?:u|i)|shuru\s+maad(?:u|i)|चलाओ|शुरू\s*करो|ಪ್ಲೇ\s*ಮಾಡು|ಶುರು\s*ಮಾಡು)$/i.exec(clause);
+  if (playTail) {
+    const body = playTail[1].trim();
+    return FOCUS_OR_TIMER_INTENT_RE.test(body) ? `start ${body}` : `play ${body}`;
+  }
+
+  const pauseTail = /^(.+?)\s+(?:roko|band\s*karo|nillisu|stop\s+maad(?:u|i)|pause\s+maad(?:u|i)|रोको|बंद\s*करो|ನಿಲ್ಲಿಸು)$/i.exec(clause);
+  if (pauseTail) return `pause ${pauseTail[1].trim()}`;
+
+  const addTail = /^(.+?)\s+(?:add\s+maad(?:u|i)|create\s+maad(?:u|i)|banao|jodo|daalo|ಸೇರಿಸು|ಆಡ್\s*ಮಾಡು)$/i.exec(clause);
+  if (addTail) {
+    const body = addTail[1].trim();
+    if (/\btask$/i.test(body)) {
+      return `add task ${body.replace(/\s+task$/i, '').trim()}`;
+    }
+    return `add ${body}`;
+  }
+
+  return clause;
 }
 
 function localizedReply(
@@ -219,19 +366,86 @@ function localizedReply(
   }
 }
 
-function parseSingleClause(clause: string): PlannedLumiAction[] | null {
+type SingleClauseParseOutcome =
+  | { kind: 'actions'; actions: PlannedLumiAction[] }
+  | { kind: 'disambiguate'; disambiguation: LumiDisambiguationPrompt }
+  | null;
+
+function parseSingleClause(clause: string): SingleClauseParseOutcome {
   const rawQ = clause.trim().replace(/[.?!]+$/, '');
   if (!rawQ) return null;
-  // Auto-correct common speech/typing verb typos before command matching
-  const q = rawQ
+  // Auto-correct common speech/typing verb typos & Hinglish/Kanglish trailing verbs
+  const reordered = normalizeTrailingVerbs(rawQ);
+  const q = repairLeadingVerb(reordered)
     .replace(/^(?:opn|opne|opem|oepn)\b/i, 'open')
     .replace(/^(?:strt|statr|satrt)\b/i, 'start')
     .replace(/^(?:creat|cretae|craeate|bild|biuld)\b/i, 'create')
     .replace(/^(?:paus|puse|stpo)\b/i, 'pause')
     .replace(/\bcours\b/i, 'course')
+    .replace(/\bbtach(es)?\b/i, 'batch$1')
     .replace(/\bbatchfy\b/i, 'batchify')
     .replace(/\blibrry\b/i, 'library')
     .replace(/\bfocuss?\b/i, 'focus');
+
+  // -1. Natural follow-up Undo ("undo that", "undo last action", "wapas karo")
+  if (/^(?:undo(?:\s+that|\s+last(?:\s+action)?|\s+it)?|revert(?:\s+that|\s+last)?|wapas\s+karo?)$/i.test(q)) {
+    return {
+      kind: 'actions',
+      actions: [{ actionId: 'lumi.undoLast', params: {}, label: 'Undo last action' }],
+    };
+  }
+
+  const actions = parseSingleClauseActions(q);
+  if (actions) return { kind: 'actions', actions };
+
+  // Check if play/open hit an ambiguous multi-course or multi-note tie
+  const playOrOpen = /^(?:play|start|resume|watch|open|go\s+to|show(?:\s+me)?)\s+(.+)$/i.exec(q);
+  if (playOrOpen) {
+    const isPlay = /^(?:play|start|resume|watch)\b/i.test(q);
+    const target = playOrOpen[1].trim();
+    const courses = Object.values(useBatchStore.getState().batches);
+    const courseMatches = findTopEntityMatches(target, courses, (b) => b.title, {
+      threshold: 0.62,
+      limit: 3,
+      tieMargin: 0.12,
+    });
+    if (courseMatches.isAmbiguous) {
+      return {
+        kind: 'disambiguate',
+        disambiguation: {
+          prompt: `Which course did you mean for "${target}"?`,
+          options: courseMatches.matches.map((m) => ({
+            label: m.item.title,
+            command: `${isPlay ? 'play' : 'open'} ${m.item.title}`,
+          })),
+        },
+      };
+    }
+    const mats = Object.values(useLibraryStore.getState().materialsById);
+    const noteMatches = findTopEntityMatches(
+      target.replace(/^note\s+/i, ''),
+      mats,
+      (m) => m.title,
+      { threshold: 0.62, limit: 3, tieMargin: 0.12 },
+    );
+    if (noteMatches.isAmbiguous) {
+      return {
+        kind: 'disambiguate',
+        disambiguation: {
+          prompt: `Which note did you mean for "${target}"?`,
+          options: noteMatches.matches.map((m) => ({
+            label: m.item.title,
+            command: `open ${m.item.title}`,
+          })),
+        },
+      };
+    }
+  }
+
+  return null;
+}
+
+function parseSingleClauseActions(q: string): PlannedLumiAction[] | null {
 
   // 0. Direct AI Course Creation automation (connects Lumi directly to Unified Create Course Studio)
   const createCourseMatch =
@@ -596,7 +810,13 @@ function parseSingleClause(clause: string): PlannedLumiAction[] | null {
     const courseQuery = lessonNumM ? lessonNumM[1].trim() : rest;
     const lessonNumber = lessonNumM ? Number(lessonNumM[2]) : undefined;
     const courses = Object.values(useBatchStore.getState().batches);
-    const hit = findBestEntityMatch(courseQuery, courses, (b) => b.title, 0.72);
+    const top = findTopEntityMatches(courseQuery, courses, (b) => b.title, {
+      threshold: 0.72,
+      limit: 3,
+      tieMargin: 0.12,
+    });
+    if (top.isAmbiguous) return null;
+    const hit = top.matches[0];
     if (hit) {
       return [
         {
@@ -620,7 +840,13 @@ function parseSingleClause(clause: string): PlannedLumiAction[] | null {
     const lessonNumM = /^(.+?)\s+(?:lesson|lecture|part|video)\s+(\d+)$/i.exec(target);
     const courseQuery = lessonNumM ? lessonNumM[1].trim() : target;
     const courses = Object.values(useBatchStore.getState().batches);
-    const courseHit = findBestEntityMatch(courseQuery, courses, (b) => b.title, 0.72);
+    const courseTop = findTopEntityMatches(courseQuery, courses, (b) => b.title, {
+      threshold: 0.72,
+      limit: 3,
+      tieMargin: 0.12,
+    });
+    if (courseTop.isAmbiguous) return null;
+    const courseHit = courseTop.matches[0];
     if (courseHit) {
       if (lessonNumM) {
         return [
@@ -640,7 +866,14 @@ function parseSingleClause(clause: string): PlannedLumiAction[] | null {
       ];
     }
     const mats = Object.values(useLibraryStore.getState().materialsById);
-    const matHit = findBestEntityMatch(target.replace(/^note\s+/i, ''), mats, (m) => m.title, 0.72);
+    const noteTop = findTopEntityMatches(
+      target.replace(/^note\s+/i, ''),
+      mats,
+      (m) => m.title,
+      { threshold: 0.72, limit: 3, tieMargin: 0.12 },
+    );
+    if (noteTop.isAmbiguous) return null;
+    const matHit = noteTop.matches[0];
     if (matHit) {
       return [{ actionId: 'library.openNote', params: { materialId: matHit.item.id }, label: `Open "${matHit.item.title}"` }];
     }
@@ -673,7 +906,10 @@ export function parseTier1Command(
     return { matched: false, needsReasoning: true, actions: [], displayReply: '', spokenReply: '', ttsText: '' };
   }
 
-  const normalized = normalizeTranscript(rawInput);
+  const normalized = applySelfCorrection(normalizeTranscript(rawInput));
+  if (normalized.length < 2) {
+    return { matched: false, needsReasoning: false, actions: [], displayReply: '', spokenReply: '', ttsText: '' };
+  }
   const clauses = splitChainedCommands(normalized);
   if (!clauses.length) {
     return { matched: false, needsReasoning: true, actions: [], displayReply: '', spokenReply: '', ttsText: '' };
@@ -685,7 +921,18 @@ export function parseTier1Command(
     if (!parsed) {
       return { matched: false, needsReasoning: true, actions: [], displayReply: '', spokenReply: '', ttsText: '' };
     }
-    allActions.push(...parsed);
+    if (parsed.kind === 'disambiguate') {
+      return {
+        matched: true,
+        needsReasoning: false,
+        actions: [],
+        displayReply: parsed.disambiguation.prompt,
+        spokenReply: parsed.disambiguation.prompt,
+        ttsText: parsed.disambiguation.prompt,
+        disambiguation: parsed.disambiguation,
+      };
+    }
+    allActions.push(...parsed.actions);
   }
 
   const summary = allActions.map((a) => a.label || a.actionId).join(', ');

@@ -24,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 import { StreamingMarkdown } from '@/components/ai/chat/StreamingMessage';
-import { pushLumiActionToast } from '@/components/lumi/LumiActionToast';
 import { type Pose } from '@/components/lumi/LumiAvatar';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import { useLumiPresenceStore } from '@/stores/useLumiPresenceStore';
@@ -35,7 +34,7 @@ import {
   type ActionFeedStep,
   type PlannedLumiAction,
 } from '@/lib/lumi/actionRegistry';
-import { parseTier1Command } from '@/lib/lumi/commandEngine';
+import { parseTier1Command, type LumiDisambiguationPrompt } from '@/lib/lumi/commandEngine';
 import { takeRequest } from '@/lib/lumi/commandRegistry';
 import { prepareRoute } from '@/lib/lumi/navigation';
 import { runTier2Assistant } from '@/lib/lumi/tier2Client';
@@ -61,6 +60,13 @@ interface ChatTurn {
   automationPlan?: Preview;
   confirmAction?: PlannedLumiAction;
   confirmResolved?: 'confirmed' | 'cancelled';
+  disambiguation?: LumiDisambiguationPrompt;
+  undoAction?: {
+    label: string;
+    viewRoute?: string;
+    onUndo: () => Promise<void> | void;
+    undone?: boolean;
+  };
   isError?: boolean;
 }
 
@@ -304,16 +310,6 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
       });
       setLiveSteps([]);
 
-      if (report.mutatedSummary && report.undoAll) {
-        pushLumiActionToast({
-          message: report.mutatedSummary,
-          viewRoute: report.viewRoute,
-          highlightId: report.highlightId,
-          undoLabel: report.steps.length > 1 ? 'Undo All' : 'Undo',
-          onUndo: report.undoAll,
-        });
-      }
-
       setTurns((prev) =>
         prev.map((t) =>
           t.id === assistantTurnId
@@ -321,6 +317,14 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
                 ...t,
                 steps: report.steps,
                 confirmAction: report.pendingConfirmAction,
+                undoAction:
+                  report.mutatedSummary && report.undoAll
+                    ? {
+                        label: report.steps.length > 1 ? 'Undo all' : 'Undo',
+                        viewRoute: report.viewRoute,
+                        onUndo: report.undoAll,
+                      }
+                    : undefined,
               }
             : t,
         ),
@@ -353,6 +357,31 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
 
       const tier1 = parseTier1Command(text, voiceLanguage);
 
+      // Ignore filler-only micro-utterances on voice calls (e.g. "um", "uh")
+      if (opts.fromVoice && !tier1.matched && !tier1.needsReasoning) {
+        setTurns((prev) => prev.filter((t) => t.id !== userTurn.id));
+        if (abortRef.current === controller) abortRef.current = null;
+        setRuntimeState(idleVoiceState());
+        return;
+      }
+
+      // Ambiguous entity match -> show 1-tap disambiguation chips instead of guessing
+      if (mode === 'Co-Pilot' && tier1.matched && tier1.disambiguation) {
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: assistantId,
+            role: 'assistant',
+            content: tier1.displayReply,
+            disambiguation: tier1.disambiguation,
+          },
+        ]);
+        if (abortRef.current === controller) abortRef.current = null;
+        speakResponse(tier1.displayReply, tier1.ttsText, tier1.spokenReply, Boolean(opts.fromVoice));
+        setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : idleVoiceState()));
+        return;
+      }
+
       if (mode === 'Co-Pilot' && tier1.matched && tier1.actions.length > 0) {
         setTurns((prev) => [
           ...prev,
@@ -371,8 +400,9 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           finalSpoken = finalDisplay;
           finalTts = finalDisplay;
         } else if (failedSteps.length > 0) {
-          const reason = failedSteps.map((s) => s.detail || s.label).join('; ');
-          finalDisplay = `Could not complete: ${reason}`;
+          finalDisplay =
+            report.partialFailureSummary ??
+            `Could not complete: ${failedSteps.map((s) => s.detail || s.label).join('; ')}`;
           finalSpoken = finalDisplay;
           finalTts = finalDisplay;
         } else {
@@ -981,6 +1011,59 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
                   auraPrimary={auraMeta.primary}
                   onJump={(path) => void navigateHref(path)}
                 />
+              )}
+
+              {turn.disambiguation && turn.disambiguation.options.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="lumi-disambiguation-chips">
+                  {turn.disambiguation.options.map((opt) => (
+                    <button
+                      key={opt.command}
+                      type="button"
+                      onClick={() => void handleSend(opt.command)}
+                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {turn.undoAction && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {turn.undoAction.viewRoute && (
+                    <button
+                      type="button"
+                      onClick={() => void navigateHref(turn.undoAction!.viewRoute!)}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      <span>View</span>
+                    </button>
+                  )}
+                  {turn.undoAction.undone ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)]">
+                      <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
+                      <span>Reverted</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await turn.undoAction?.onUndo();
+                        setTurns((prev) =>
+                          prev.map((item) =>
+                            item.id === turn.id && item.undoAction
+                              ? { ...item, undoAction: { ...item.undoAction, undone: true } }
+                              : item,
+                          ),
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] transition hover:opacity-90"
+                    >
+                      <span>{turn.undoAction.label}</span>
+                    </button>
+                  )}
+                </div>
               )}
 
               {turn.confirmAction && !turn.confirmResolved && (
