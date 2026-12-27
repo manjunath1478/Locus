@@ -48,7 +48,7 @@ export function collectLocusContextItems(workspaceId: string): LocusContextItem[
   const ws = workspaceId || 'all';
   const items: LocusContextItem[] = [];
 
-  // 1. Notes Studio materials
+  // 1. Notes Studio materials & Library PDFs
   const lib = useLibraryStore.getState();
   for (const id of lib.materialOrder) {
     const mat = lib.materialsById[id];
@@ -61,6 +61,15 @@ export function collectLocusContextItems(workspaceId: string): LocusContextItem[
         title: mat.title,
         subtitle: 'Notes Studio',
         content: mat.content_md.trim().slice(0, 8000),
+      });
+    } else if (mat.file_type === 'pdf') {
+      items.push({
+        id: `ctx-pdf-${mat.id}`,
+        kind: 'pdf',
+        title: mat.title,
+        subtitle: 'Library PDF · Extracts text on attach',
+        content: mat.content_md?.trim().slice(0, 4000) || `PDF Document: ${mat.title}`,
+        materialId: mat.id,
       });
     }
   }

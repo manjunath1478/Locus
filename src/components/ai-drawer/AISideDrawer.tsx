@@ -12,6 +12,9 @@ import {
   BookmarkCheck,
   Check,
   Copy,
+  FileText,
+  Link2,
+  Paperclip,
   Play,
   Sparkles,
   Square,
@@ -45,6 +48,13 @@ import {
   toastSaveToLocusResult,
   type SaveToLocusResult,
 } from '@/lib/ai/saveToLocusTools';
+import {
+  buildEphemeralContextPrompt,
+  extractUrlsFromText,
+  fetchLinkAttachment,
+  parseEphemeralFile,
+} from '@/features/ai-playground/ephemeralFileParser';
+import type { EphemeralAttachment } from '@/features/ai-playground/types';
 import { normalizeUnifiedLanguage } from '@/lib/code-studio/engineRouter';
 import { queueSnippet } from '@/lib/lumi/codeBridge';
 import { prepareRoute } from '@/lib/lumi/navigation';
@@ -90,6 +100,12 @@ export function AISideDrawer() {
   const [copied, setCopied] = useState(false);
   const [itemCount, setItemCount] = useState<5 | 8 | 12>(8);
   const [depthMode, setDepthMode] = useState<'quick' | 'exam' | 'deep'>('exam');
+  const [attachments, setAttachments] = useState<EphemeralAttachment[]>([]);
+  const [linkInputOpen, setLinkInputOpen] = useState(false);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [attaching, setAttaching] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const lastAutoTokenRef = useRef<number>(0);
 
@@ -169,6 +185,28 @@ export function AISideDrawer() {
         ? `\n\n[Live Screen Context: ${contextSnapshot.label}]\n${contextSnapshot.contextText}`
         : '';
 
+      const pastedUrls = extractUrlsFromText(effectivePrompt).filter(
+        (url) => !attachments.some((a) => a.url === url),
+      );
+      const autoLinks = pastedUrls.length
+        ? (await Promise.all(pastedUrls.map((u) => fetchLinkAttachment(u).catch(() => null)))).filter(
+            (item): item is EphemeralAttachment => Boolean(item),
+          )
+        : [];
+      const ephemeral = buildEphemeralContextPrompt([...attachments, ...autoLinks], effectivePrompt);
+      const attachmentSection = ephemeral.textContext ? `\n\n${ephemeral.textContext}` : '';
+      const fullUserText = `${effectivePrompt}${contextSection}${attachmentSection}`;
+      const userContent =
+        ephemeral.imageUrls.length > 0
+          ? [
+              { type: 'text' as const, text: fullUserText },
+              ...ephemeral.imageUrls.map((url) => ({
+                type: 'image_url' as const,
+                image_url: { url },
+              })),
+            ]
+          : fullUserText;
+
       let accOutput = '';
       let accThinking = '';
 
@@ -178,11 +216,11 @@ export function AISideDrawer() {
             { role: 'system', content: activeTool.systemPrompt },
             {
               role: 'user',
-              content: `${effectivePrompt}${contextSection}`,
+              content: userContent,
             },
           ],
           {
-            mode: 'fast',
+            mode: ephemeral.imageUrls.length > 0 ? 'standard' : 'fast',
             temperature: 0.4,
             signal: controller.signal,
             onModelUsed: (m) => setRunState({ modelUsed: m }, targetToolId),
@@ -235,7 +273,7 @@ export function AISideDrawer() {
         }
       }
     },
-    [toolId, prompt, streaming, activeTool, contextSnapshot, setRunState, resetQuizSelections, depthMode, itemCount, supportsCount],
+    [toolId, prompt, streaming, activeTool, contextSnapshot, attachments, setRunState, resetQuizSelections, depthMode, itemCount, supportsCount],
   );
 
   // Trigger auto-run when opened with `autoRun: true`
@@ -635,8 +673,119 @@ export function AISideDrawer() {
                 )}
               </div>
 
-              {/* Input Form */}
+              {/* Input Form with File / PDF / Image / Link Attachments */}
               <form onSubmit={handleSubmit} className="space-y-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.c,.cpp,.java"
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (!files.length) return;
+                    setAttaching(true);
+                    setAttachError(null);
+                    void Promise.all(
+                      files.map(async (f) => {
+                        try {
+                          return await parseEphemeralFile(f);
+                        } catch (err) {
+                          setAttachError(err instanceof Error ? err.message : `Could not attach ${f.name}`);
+                          return null;
+                        }
+                      }),
+                    )
+                      .then((parsed) => {
+                        const valid = parsed.filter((x): x is EphemeralAttachment => Boolean(x));
+                        if (valid.length) setAttachments((prev) => [...prev, ...valid]);
+                      })
+                      .finally(() => setAttaching(false));
+                  }}
+                />
+
+                {attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachments.map((att) => (
+                      <span
+                        key={att.id}
+                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]"
+                      >
+                        {att.type === 'link' ? (
+                          <Link2 className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <FileText className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate max-w-[160px]">{att.name}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${att.name}`}
+                          onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                          className="ml-0.5 rounded-full p-0.5 hover:bg-black/10"
+                        >
+                          <X className="h-2.5 w-2.5" aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {linkInputOpen && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      value={linkDraft}
+                      onChange={(e) => setLinkDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const trimmed = linkDraft.trim();
+                          if (!trimmed || attaching) return;
+                          setAttaching(true);
+                          setAttachError(null);
+                          void fetchLinkAttachment(trimmed)
+                            .then((att) => {
+                              setAttachments((prev) => [...prev, att]);
+                              setLinkDraft('');
+                              setLinkInputOpen(false);
+                            })
+                            .catch(() => setAttachError('Enter a valid URL (e.g. https://...)'))
+                            .finally(() => setAttaching(false));
+                        }
+                      }}
+                      placeholder="Paste YouTube, Wikipedia, or article URL…"
+                      className="h-8 flex-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                    />
+                    <AppleButton
+                      type="button"
+                      variant="tonal"
+                      size="sm"
+                      disabled={attaching || !linkDraft.trim()}
+                      onClick={() => {
+                        const trimmed = linkDraft.trim();
+                        if (!trimmed || attaching) return;
+                        setAttaching(true);
+                        setAttachError(null);
+                        void fetchLinkAttachment(trimmed)
+                          .then((att) => {
+                            setAttachments((prev) => [...prev, att]);
+                            setLinkDraft('');
+                            setLinkInputOpen(false);
+                          })
+                          .catch(() => setAttachError('Enter a valid URL (e.g. https://...)'))
+                          .finally(() => setAttaching(false));
+                      }}
+                    >
+                      {attaching ? 'Reading…' : 'Add'}
+                    </AppleButton>
+                  </div>
+                )}
+
+                {attachError && (
+                  <p className="text-[10px] text-rose-400">{attachError}</p>
+                )}
+
                 <AppleTextarea
                   rows={2}
                   value={prompt}
@@ -652,9 +801,33 @@ export function AISideDrawer() {
                   data-testid="ai-drawer-prompt-input"
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    Grounded in your active study page
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={attaching || streaming}
+                      onClick={() => fileInputRef.current?.click()}
+                      title="Attach PDF, DOCX, image, or code file"
+                      className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-border)] hover:text-[var(--text-primary)] disabled:opacity-45"
+                    >
+                      <Paperclip className="h-3 w-3" aria-hidden="true" />
+                      <span>{attaching ? 'Reading…' : 'File'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={attaching || streaming}
+                      onClick={() => setLinkInputOpen((v) => !v)}
+                      title="Attach YouTube or web link"
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition disabled:opacity-45',
+                        linkInputOpen
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]',
+                      )}
+                    >
+                      <Link2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Link</span>
+                    </button>
+                  </div>
                   {streaming ? (
                     <AppleButton
                       variant="destructive"

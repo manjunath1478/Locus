@@ -245,7 +245,13 @@ function PdfPageSlot({
         if (cancelled) return;
 
         const viewport = page.getViewport({ scale, rotation });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Adaptive DPR prevents 20+ MP canvases at 300-400% zoom while staying crisp
+        const dpr =
+          scale > 2.2
+            ? 1.25
+            : scale > 1.5
+              ? 1.5
+              : Math.min(window.devicePixelRatio || 1, 1.85);
         const cssWidth = Math.max(1, Math.floor(viewport.width));
         const cssHeight = Math.max(1, Math.floor(viewport.height));
 
@@ -253,25 +259,39 @@ function PdfPageSlot({
 
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const ctx = canvas.getContext('2d', { alpha: false });
-        if (!ctx) return;
-
-        canvas.width = Math.floor(cssWidth * dpr);
-        canvas.height = Math.floor(cssHeight * dpr);
         canvas.style.width = `${cssWidth}px`;
         canvas.style.height = `${cssHeight}px`;
 
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, cssWidth, cssHeight);
+        const targetW = Math.max(1, Math.floor(cssWidth * dpr));
+        const targetH = Math.max(1, Math.floor(cssHeight * dpr));
+        const offscreen = document.createElement('canvas');
+        offscreen.width = targetW;
+        offscreen.height = targetH;
+        const offCtx = offscreen.getContext('2d', { alpha: false });
+        if (!offCtx) return;
+
+        offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        offCtx.fillStyle = '#FFFFFF';
+        offCtx.fillRect(0, 0, cssWidth, cssHeight);
 
         renderTask = page.render({
-          canvasContext: ctx,
+          canvasContext: offCtx,
           viewport,
         }) as unknown as { cancel: () => void; promise: Promise<void> };
 
         await renderTask.promise;
         if (cancelled) return;
+
+        const visibleCanvas = canvasRef.current;
+        if (!visibleCanvas) return;
+        visibleCanvas.width = targetW;
+        visibleCanvas.height = targetH;
+        visibleCanvas.style.width = `${cssWidth}px`;
+        visibleCanvas.style.height = `${cssHeight}px`;
+        const visibleCtx = visibleCanvas.getContext('2d', { alpha: false });
+        if (visibleCtx) {
+          visibleCtx.drawImage(offscreen, 0, 0);
+        }
         setRendered(true);
 
         // Render selectable pdfjs-dist v4 TextLayer aligned with exact scale & rotation
@@ -493,12 +513,8 @@ export function VirtualPdfCanvas({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoadingDoc, setIsLoadingDoc] = useState(true);
 
-  // Two-Stage GPU Pinch-to-Zoom transient CSS transform state
-  const [visualPinch, setVisualPinch] = useState<{
-    scale: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
+  // Direct-DOM GPU Pinch/Wheel Zoom ref (zero React re-renders during active gesture)
+  const stageInnerRef = useRef<HTMLDivElement | null>(null);
 
   const onDocumentReadyRef = useRef(onDocumentReady);
   onDocumentReadyRef.current = onDocumentReady;
@@ -942,6 +958,30 @@ export function VirtualPdfCanvas({
       zoomAnchorRef.current = { viewportX, viewportY, contentRatioX, row, rowOffsetRatio };
     };
 
+    let rafTransformId: number | null = null;
+    const applyVisualTransform = (scaleRatio: number, ox: number, oy: number) => {
+      if (rafTransformId !== null) window.cancelAnimationFrame(rafTransformId);
+      rafTransformId = window.requestAnimationFrame(() => {
+        rafTransformId = null;
+        const node = stageInnerRef.current;
+        if (!node) return;
+        node.style.transformOrigin = `${ox}px ${oy}px`;
+        node.style.transform = `scale(${scaleRatio})`;
+        node.style.willChange = 'transform';
+      });
+    };
+    const clearVisualTransform = () => {
+      if (rafTransformId !== null) {
+        window.cancelAnimationFrame(rafTransformId);
+        rafTransformId = null;
+      }
+      const node = stageInnerRef.current;
+      if (!node) return;
+      node.style.transform = '';
+      node.style.transformOrigin = '';
+      node.style.willChange = '';
+    };
+
     const scheduleCommit = (nextZoom: number, anchorClientX: number, anchorClientY: number) => {
       if (commitTimer !== null) window.clearTimeout(commitTimer);
       commitTimer = window.setTimeout(() => {
@@ -949,9 +989,9 @@ export function VirtualPdfCanvas({
         captureFocalAnchor(anchorClientX, anchorClientY);
         onZoomChangeRef.current?.(nextZoom);
         window.requestAnimationFrame(() => {
-          setVisualPinch(null);
+          clearVisualTransform();
         });
-      }, 110);
+      }, 220);
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -994,11 +1034,7 @@ export function VirtualPdfCanvas({
         const nextZoom = computePinchScale(pinchStartZoom, pinchStartDist, dist, 0.5, 4.0);
         pendingTargetZoom = nextZoom;
         const ratio = nextZoom / Math.max(0.1, zoomRef.current);
-        setVisualPinch({
-          scale: ratio,
-          originX: pinchOriginX,
-          originY: pinchOriginY,
-        });
+        applyVisualTransform(ratio, pinchOriginX, pinchOriginY);
       } else if (e.touches.length === 1) {
         const t = e.touches[0]!;
         if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 10) {
@@ -1057,18 +1093,15 @@ export function VirtualPdfCanvas({
         wheelActive = true;
         wheelPendingZoom = zoomRef.current;
       }
+      const clampedDelta = Math.max(-40, Math.min(40, e.deltaY));
       wheelPendingZoom = Math.max(
         0.5,
-        Math.min(4.0, Number((wheelPendingZoom * Math.exp(-e.deltaY * 0.008)).toFixed(3))),
+        Math.min(4.0, Number((wheelPendingZoom * Math.exp(-clampedDelta * 0.0035)).toFixed(3))),
       );
       const rect = el.getBoundingClientRect();
       const ox = e.clientX - rect.left + el.scrollLeft;
       const oy = e.clientY - rect.top + el.scrollTop;
-      setVisualPinch({
-        scale: wheelPendingZoom / Math.max(0.1, zoomRef.current),
-        originX: ox,
-        originY: oy,
-      });
+      applyVisualTransform(wheelPendingZoom / Math.max(0.1, zoomRef.current), ox, oy);
       scheduleCommit(wheelPendingZoom, e.clientX, e.clientY);
     };
 
@@ -1080,7 +1113,9 @@ export function VirtualPdfCanvas({
 
     return () => {
       if (commitTimer !== null) window.clearTimeout(commitTimer);
+      if (rafTransformId !== null) window.cancelAnimationFrame(rafTransformId);
       if (singleTapTimerRef.current !== null) window.clearTimeout(singleTapTimerRef.current);
+      clearVisualTransform();
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -1168,16 +1203,12 @@ export function VirtualPdfCanvas({
         </div>
       ) : pdfDoc && numPages > 0 ? (
         <div
+          ref={stageInnerRef}
           style={{
             height: `${virtualizer.getTotalSize()}px`,
             width: `${stageWidth}px`,
             minWidth: '100%',
             position: 'relative',
-            transform: visualPinch ? `scale(${visualPinch.scale})` : undefined,
-            transformOrigin: visualPinch
-              ? `${visualPinch.originX}px ${visualPinch.originY}px`
-              : undefined,
-            willChange: visualPinch ? 'transform' : undefined,
           }}
         >
           {virtualItems.map((vItem) => {

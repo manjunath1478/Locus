@@ -24,7 +24,14 @@ import {
 } from '@/components/ui/ConfirmDeleteDialog';
 import { ground, projectsFor, saveProject } from './projects';
 import { collectLocusContextItems } from './locusBridge';
-import { buildEphemeralContextPrompt, parseEphemeralFile } from './ephemeralFileParser';
+import {
+  buildEphemeralContextPrompt,
+  extractPdfPagesFromBytes,
+  extractUrlsFromText,
+  fetchLinkAttachment,
+  parseEphemeralFile,
+} from './ephemeralFileParser';
+import { useLibraryStore } from '@/stores/useLibraryStore';
 import {
   deleteLocalThread,
   listLocalMessages,
@@ -118,6 +125,13 @@ export interface EmbeddedPdfTutorSnippet {
   label?: string;
 }
 
+export interface EmbeddedPdfPageContext {
+  pageNumber: number;
+  pageText: string;
+  nearbyText?: string;
+  pageImageDataUrl?: string;
+}
+
 export interface EmbeddedPdfTutorConfig {
   materialId: string;
   pdfTitle: string;
@@ -126,6 +140,7 @@ export interface EmbeddedPdfTutorConfig {
   incomingSnippet?: EmbeddedPdfTutorSnippet | null;
   onConsumeIncomingSnippet?: () => void;
   onSaveReplyToNote: (contentMd: string, titleHint?: string) => Promise<void>;
+  readPageContext?: () => Promise<EmbeddedPdfPageContext | null>;
   onClose?: () => void;
 }
 
@@ -191,6 +206,7 @@ export function PlaygroundPage({
   );
   const [composer, setComposer] = useState('');
   const [attachments, setAttachments] = useState<EphemeralAttachment[]>([]);
+  const threadAttachmentContextRef = useRef<Map<string, string[]>>(new Map());
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [selectedLane, setSelectedLane] = useState<StudioLaneId>('standard');
@@ -544,7 +560,39 @@ export function PlaygroundPage({
     return [courseItem, ...items];
   }, [batchOrder, batches, workspaceId]);
 
-  const attachContext = useCallback((item: LocusContextItem) => {
+  const attachContext = useCallback(async (item: LocusContextItem) => {
+    if (item.kind === 'pdf' && item.materialId) {
+      const mat = useLibraryStore.getState().materialsById[item.materialId];
+      if (mat) {
+        setToast(`Reading ${item.title}...`);
+        try {
+          const { bytes } = await useLibraryStore.getState().resolvePdfBytes(mat);
+          const pdfPages = await extractPdfPagesFromBytes(bytes);
+          const totalPages = pdfPages.length;
+          const defaultEnd = Math.min(totalPages, 12);
+          setAttachments((current) => [
+            ...current,
+            {
+              id: item.id,
+              name: item.title,
+              type: 'pdf',
+              sizeBytes: bytes.byteLength,
+              pdfPages,
+              totalPages,
+              pageStart: 1,
+              pageEnd: defaultEnd,
+              extractedText: pdfPages.slice(0, defaultEnd).join('\n\n').slice(0, 14000),
+              locusKind: 'pdf',
+              ephemeral: true,
+            },
+          ]);
+          setToast(`${item.title} attached (${totalPages} pages)`);
+          return;
+        } catch {
+          setInlineNotice(`Could not read PDF bytes for ${item.title}. Attached metadata instead.`);
+        }
+      }
+    }
     setAttachments((current) => [
       ...current,
       {
@@ -683,10 +731,62 @@ export function PlaygroundPage({
 
       try {
         const context = await ground(prompt, userId, workspaceId, project, thread.excluded);
-        const ephemeral = buildEphemeralContextPrompt(attached, prompt);
+
+        const pastedUrls = extractUrlsFromText(prompt).filter(
+          (url) => !attached.some((a) => a.url === url),
+        );
+        const linkAttachments = pastedUrls.length
+          ? await Promise.all(
+              pastedUrls.map((url) => fetchLinkAttachment(url).catch(() => null)),
+            )
+          : [];
+        const effectiveAttached = [
+          ...attached,
+          ...linkAttachments.filter((item): item is EphemeralAttachment => Boolean(item)),
+        ];
+        const ephemeral = buildEphemeralContextPrompt(effectiveAttached, prompt);
+
+        const priorThreadAttachments = threadAttachmentContextRef.current.get(thread.id) ?? [];
+        if (ephemeral.textContext.trim()) {
+          const updated = [...priorThreadAttachments, ephemeral.textContext.trim()].slice(-3);
+          threadAttachmentContextRef.current.set(thread.id, updated);
+        }
+        const rememberedAttachmentContext =
+          !ephemeral.textContext.trim() && priorThreadAttachments.length > 0
+            ? `[Previously attached document context from earlier in this chat]\n${priorThreadAttachments.join('\n\n').slice(0, 14000)}`
+            : '';
+
         const liveSec = Math.floor(
           embeddedVideoTutor?.readTime?.() ?? embeddedVideoTutor?.currentTimeSec ?? 0,
         );
+
+        let pdfTutorBlock = '';
+        const turnImageUrls = [...ephemeral.imageUrls];
+        if (embeddedPdfTutor) {
+          const livePage = embeddedPdfTutor.readPageContext
+            ? await embeddedPdfTutor.readPageContext().catch(() => null)
+            : null;
+          const activePageNum = livePage?.pageNumber ?? embeddedPdfTutor.currentPage;
+          pdfTutorBlock = [
+            `Document: ${embeddedPdfTutor.pdfTitle}`,
+            `Current page: ${activePageNum} of ${embeddedPdfTutor.numPages}`,
+            livePage?.pageText
+              ? `=== Active PDF Page ${activePageNum} Text ===\n${livePage.pageText}`
+              : 'Note: This page contains primarily diagrams/visuals; inspect the attached page image carefully.',
+            livePage?.nearbyText ? `=== Adjacent Page Context ===\n${livePage.nearbyText}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+
+          if (
+            livePage?.pageImageDataUrl &&
+            turnImageUrls.length === 0 &&
+            (selectedLane === 'standard' || (livePage.pageText?.length ?? 0) < 450)
+          ) {
+            turnImageUrls.push(livePage.pageImageDataUrl);
+          }
+        }
+
         const tutorContext = embeddedVideoTutor
           ? [
               `Course: ${embeddedVideoTutor.batchName}`,
@@ -701,11 +801,13 @@ export function PlaygroundPage({
             ]
               .filter(Boolean)
               .join('\n')
-          : embeddedPdfTutor
-            ? `Document: ${embeddedPdfTutor.pdfTitle}\nCurrent page: ${embeddedPdfTutor.currentPage} of ${embeddedPdfTutor.numPages}`
-            : '';
+          : pdfTutorBlock;
 
-        const messageContent = [prompt, tutorContext, ephemeral.textContext]
+        const messageContent = [
+          prompt,
+          tutorContext,
+          ephemeral.textContext || rememberedAttachmentContext,
+        ]
           .filter(Boolean)
           .join('\n\n');
         const history: AiMessage[] = [
@@ -739,10 +841,10 @@ export function PlaygroundPage({
             }),
           {
             role: 'user',
-            content: ephemeral.imageUrls.length
+            content: turnImageUrls.length
               ? [
                   { type: 'text', text: messageContent },
-                  ...ephemeral.imageUrls.map((url) => ({
+                  ...turnImageUrls.map((url) => ({
                     type: 'image_url' as const,
                     image_url: { url },
                   })),

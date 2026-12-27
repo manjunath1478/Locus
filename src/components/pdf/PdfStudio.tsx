@@ -1477,6 +1477,47 @@ export function PdfStudio({
       }
     : null;
 
+  const readActivePageContext = useCallback(async () => {
+    const doc = activePdfDoc;
+    const pageNum = Math.max(1, Math.min(numPages || 1, currentPage || 1));
+    let pageText = '';
+    const nearbyParts: string[] = [];
+
+    if (doc) {
+      const extractSinglePage = async (p: number): Promise<string> => {
+        try {
+          const page = await doc.getPage(p);
+          const content = await page.getTextContent();
+          return content.items
+            .map((item) => ('str' in item ? item.str : ''))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        } catch {
+          return '';
+        }
+      };
+
+      pageText = (await extractSinglePage(pageNum)).slice(0, 6000);
+      if (pageNum > 1) {
+        const prev = (await extractSinglePage(pageNum - 1)).slice(0, 1200);
+        if (prev) nearbyParts.push(`[Page ${pageNum - 1} excerpt]\n${prev}`);
+      }
+      if (pageNum < doc.numPages) {
+        const next = (await extractSinglePage(pageNum + 1)).slice(0, 1200);
+        if (next) nearbyParts.push(`[Page ${pageNum + 1} excerpt]\n${next}`);
+      }
+    }
+
+    const snap = capturePdfPageSnip(pageNum, { x: 0, y: 0, w: 1, h: 1 });
+    return {
+      pageNumber: pageNum,
+      pageText,
+      nearbyText: nearbyParts.join('\n\n'),
+      pageImageDataUrl: snap?.dataUrl,
+    };
+  }, [activePdfDoc, currentPage, numPages]);
+
   const renderRightPaneNode = (onClosePanel: () => void) =>
     focusedMaterial ? (
       <PdfRightPane onDigest={()=>{setMobileRightSheetOpen(false);showDigest(true)}}
@@ -1514,6 +1555,7 @@ export function PdfStudio({
         onSendToRevision={() => void handleSendToRevision()}
         incomingSnippet={incomingAiSnippet}
         onConsumeIncomingSnippet={() => setIncomingAiSnippet(null)}
+        onReadActivePageContext={readActivePageContext}
         onSaveAiReplyToNote={async (md, titleHint) => {
           const section = titleHint ? `### ${titleHint}\n${md}` : md;
           await ensureAndAppendNote(section);

@@ -167,30 +167,41 @@ async function compressImageToDataUrl(
   }
 }
 
-async function extractPdfPagesInMemory(file: File): Promise<string[]> {
+export async function extractPdfPagesFromBytes(
+  bytes: Uint8Array,
+  maxPages = 80,
+): Promise<string[]> {
   const pdfjs = await import('pdfjs-dist');
-  // Configure worker safely without external CDN dependencies
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL(
       'pdfjs-dist/build/pdf.worker.min.mjs',
       import.meta.url,
     ).toString();
   }
-  const buffer = await file.arrayBuffer();
-  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer) });
+  const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
   const pdf = await loadingTask.promise;
+  const limit = Math.min(pdf.numPages, maxPages);
   const pages: string[] = [];
-  for (let i = 1; i <= pdf.numPages; i += 1) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const pageText = content.items
-      .map((item) => ('str' in item ? item.str : ''))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    pages.push(pageText);
+  try {
+    for (let i = 1; i <= limit; i += 1) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const pageText = content.items
+        .map((item) => ('str' in item ? item.str : ''))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      pages.push(pageText);
+    }
+  } finally {
+    void pdf.destroy();
   }
   return pages;
+}
+
+async function extractPdfPagesInMemory(file: File): Promise<string[]> {
+  const buffer = await file.arrayBuffer();
+  return extractPdfPagesFromBytes(new Uint8Array(buffer));
 }
 
 async function extractDocxTextInMemory(file: File): Promise<string> {
@@ -277,6 +288,158 @@ export async function parseEphemeralFile(file: File): Promise<EphemeralAttachmen
   );
 }
 
+const URL_REGEX = /https?:\/\/[^\s<>")\]]+/gi;
+
+export function extractUrlsFromText(text: string): string[] {
+  const matches = text.match(URL_REGEX) ?? [];
+  const cleaned = matches.map((m) => m.replace(/[.,;:!?]+$/, ''));
+  return Array.from(new Set(cleaned)).slice(0, 3);
+}
+
+function parseYouTubeVideoId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') return u.pathname.slice(1).split('/')[0] || null;
+    if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (u.pathname === '/watch') return u.searchParams.get('v');
+      const parts = u.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') {
+        return parts[1] || null;
+      }
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return null;
+}
+
+function stripHtmlToPlainText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Fetches lightweight, CORS-safe metadata & readable text for YouTube, Wikipedia, or web URLs.
+ */
+export async function fetchLinkAttachment(rawUrl: string): Promise<EphemeralAttachment> {
+  const trimmed = rawUrl.trim();
+  const normalizedUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const parsed = new URL(normalizedUrl);
+  const id = `att-link-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 6500);
+
+  try {
+    const ytId = parseYouTubeVideoId(normalizedUrl);
+    if (ytId) {
+      let title = `YouTube Video (${ytId})`;
+      let author = '';
+      try {
+        const res = await fetch(
+          `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`,
+          { signal: controller.signal },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { title?: string; author_name?: string };
+          if (data.title) title = data.title;
+          if (data.author_name) author = data.author_name;
+        }
+      } catch {
+        // Fallback to video ID
+      }
+      const text = [
+        `YouTube URL: ${normalizedUrl}`,
+        `Video Title: ${title}`,
+        author ? `Channel: ${author}` : '',
+        'Note: Browser-side fetch provides video title and channel metadata; full audio transcript is unavailable unless pasted or opened in Batchify.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return {
+        id,
+        name: title.slice(0, 64),
+        type: 'link',
+        url: normalizedUrl,
+        sizeBytes: text.length,
+        extractedText: text,
+        ephemeral: true,
+      };
+    }
+
+    if (parsed.hostname.endsWith('wikipedia.org') && parsed.pathname.startsWith('/wiki/')) {
+      const slug = parsed.pathname.replace(/^\/wiki\//, '');
+      const res = await fetch(
+        `https://${parsed.hostname}/api/rest_v1/page/summary/${encodeURIComponent(decodeURIComponent(slug))}`,
+        { signal: controller.signal },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { title?: string; extract?: string; description?: string };
+        const text = [
+          `URL: ${normalizedUrl}`,
+          data.title ? `Title: ${data.title}` : '',
+          data.description ? `Summary: ${data.description}` : '',
+          data.extract ? `Excerpt:\n${data.extract}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        return {
+          id,
+          name: (data.title || parsed.hostname).slice(0, 64),
+          type: 'link',
+          url: normalizedUrl,
+          sizeBytes: text.length,
+          extractedText: text.slice(0, MAX_CONTEXT_CHARS_PER_FILE),
+          ephemeral: true,
+        };
+      }
+    }
+
+    try {
+      const res = await fetch(normalizedUrl, { signal: controller.signal });
+      if (res.ok) {
+        const raw = await res.text();
+        const clean = stripHtmlToPlainText(raw).slice(0, MAX_CONTEXT_CHARS_PER_FILE);
+        if (clean.length > 40) {
+          const text = `URL: ${normalizedUrl}\n\nExtracted page content:\n${clean}`;
+          return {
+            id,
+            name: `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}`.slice(0, 64),
+            type: 'link',
+            url: normalizedUrl,
+            sizeBytes: text.length,
+            extractedText: text,
+            ephemeral: true,
+          };
+        }
+      }
+    } catch {
+      // Site blocks cross-origin browser reads
+    }
+
+    const fallbackText = `Attached URL: ${normalizedUrl}\nNote: This website blocks direct browser cross-origin reading (CORS). If the user asks about specific details inside this page, acknowledge the link honestly and ask them to paste the key excerpt or upload a PDF/screenshot.`;
+    return {
+      id,
+      name: `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}`.slice(0, 64),
+      type: 'link',
+      url: normalizedUrl,
+      sizeBytes: fallbackText.length,
+      extractedText: fallbackText,
+      ephemeral: true,
+    };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 /**
  * Builds the ephemeral context string from RAM attachments for the active turn.
  */
@@ -302,7 +465,12 @@ export function buildEphemeralContextPrompt(
       continue;
     }
     if (att.extractedText?.trim()) {
-      const label = att.type === 'locus_context' ? 'LOCUS Study Context' : `Ephemeral File (${att.type})`;
+      const label =
+        att.type === 'locus_context'
+          ? 'LOCUS Study Context'
+          : att.type === 'link'
+            ? 'Attached Link'
+            : `Ephemeral File (${att.type})`;
       blocks.push(`### ${label}: ${att.name}\n${att.extractedText.trim().slice(0, MAX_CONTEXT_CHARS_PER_FILE)}`);
     }
   }

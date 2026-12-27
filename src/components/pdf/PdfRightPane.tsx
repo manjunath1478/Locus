@@ -11,7 +11,10 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { EmbeddedPdfTutorSnippet } from '@/features/ai-playground/PlaygroundPage';
+import type {
+  EmbeddedPdfPageContext,
+  EmbeddedPdfTutorSnippet,
+} from '@/features/ai-playground/PlaygroundPage';
 import {
   parsePageJumpTokens,
   parseSafeMarkdownBlocks,
@@ -80,6 +83,7 @@ export interface PdfRightPaneProps {
   incomingSnippet: EmbeddedPdfTutorSnippet | null;
   onConsumeIncomingSnippet: () => void;
   onSaveAiReplyToNote: (contentMd: string, titleHint?: string) => Promise<void>;
+  onReadActivePageContext?: () => Promise<EmbeddedPdfPageContext | null>;
 }
 
 function renderTextWithPageJumps(
@@ -196,6 +200,7 @@ export function PdfRightPane({
   incomingSnippet,
   onConsumeIncomingSnippet,
   onSaveAiReplyToNote,
+  onReadActivePageContext,
 }: PdfRightPaneProps) {
   const [noteViewMode, setNoteViewMode] = useState<'write' | 'preview'>('write');
 
@@ -294,6 +299,7 @@ export function PdfRightPane({
                 incomingSnippet,
                 onConsumeIncomingSnippet,
                 onSaveReplyToNote: onSaveAiReplyToNote,
+                readPageContext: onReadActivePageContext,
                 onClose,
               }}
             />

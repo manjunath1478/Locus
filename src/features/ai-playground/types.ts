@@ -1,6 +1,6 @@
 export interface AttachmentMeta {
   name: string;
-  type: 'pdf' | 'docx' | 'image' | 'code' | 'text' | 'locus_context';
+  type: 'pdf' | 'docx' | 'image' | 'code' | 'text' | 'locus_context' | 'link';
   pages?: string;
   sizeBytes?: number;
   ephemeral: true;
@@ -17,7 +17,8 @@ export interface EphemeralAttachment {
   totalPages?: number;
   pageStart?: number;
   pageEnd?: number;
-  locusKind?: 'note' | 'formula' | 'flashcards' | 'tasks' | 'video_note';
+  locusKind?: 'note' | 'formula' | 'flashcards' | 'tasks' | 'video_note' | 'pdf';
+  url?: string;
   ephemeral: true;
 }
 
@@ -66,8 +67,9 @@ export interface PlaygroundMessage {
 
 export interface LocusContextItem {
   id: string;
-  kind: 'note' | 'formula' | 'flashcards' | 'tasks' | 'video_note';
+  kind: 'note' | 'formula' | 'flashcards' | 'tasks' | 'video_note' | 'pdf';
   title: string;
   subtitle: string;
   content: string;
+  materialId?: string;
 }
