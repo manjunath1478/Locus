@@ -195,6 +195,7 @@
 .canvas-tools button {
   padding: 7px 10px;
   white-space: nowrap;
+  flex-shrink: 0;
   font-size: 12px;
 }
 .course-header .study-row {
@@ -202,14 +203,19 @@
 }
 .study-flow {
   height: 100%;
-  padding-top: 66px;
+  padding-top: 56px;
   position: relative;
   border-radius: var(--locus-r-md);
   overflow: hidden;
+  touch-action: none;
   --xy-controls-button-background-color: var(--bg-elevated);
   --xy-controls-button-color: var(--text-primary);
   --xy-controls-button-background-color-hover: var(--accent-soft);
   --xy-controls-button-border-color: var(--border-subtle);
+}
+.study-flow .react-flow,
+.study-flow .react-flow__pane {
+  touch-action: none;
 }
 .canvas-tools {
   position: absolute;
@@ -218,6 +224,11 @@
   max-width: calc(100% - 20px);
   flex-wrap: nowrap;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.canvas-tools::-webkit-scrollbar {
+  display: none;
 }
 .study-flow .react-flow__node:is(.module-card, .map-card) {
   width: 280px;
@@ -424,15 +435,23 @@ dialog.course-delete-dialog::backdrop {
 .study-flow .react-flow__node.map-card.faded-memory { border-color:#d97706; box-shadow:0 0 16px #d977062e; }
 .study-flow .react-flow__node.map-card {transition:opacity .18s,border-color .22s,box-shadow .22s;}
 @container (max-width: 560px) {
+  .study-flow {
+    padding-top: 52px;
+  }
   .canvas-tools {
     inset: 6px 6px auto 6px;
     max-width: calc(100% - 12px);
-    padding: 6px 8px;
-    gap: 4px;
+    padding: 5px 8px;
+    gap: 6px;
+    justify-content: flex-start;
   }
   .canvas-tools button {
     min-height: 32px;
-    padding: 4px 8px;
+    padding: 4px 10px;
     font-size: 11px;
+    flex-shrink: 0;
+  }
+  .study-flow .react-flow__controls {
+    bottom: 84px !important;
   }
 }

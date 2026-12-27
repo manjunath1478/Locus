@@ -13,16 +13,19 @@ import { getBatchMetrics } from '@/components/batches/batchHubMetrics';
 import { exportBatchesJson } from '@/lib/batchExport';
 import { computeTargetDatePacing, computeRecentCompletionVelocity } from '@/lib/batchifyEngine';
 import { isLiveMaterial } from '@/lib/noteStudioUtils';
+import { compressCourseCoverFile } from '@/lib/courseCoverUtils';
 import { HeaderOverflowMenu } from '@/components/ui/HeaderOverflowMenu';
 import { AppleSegmentedControl } from '@/components/ui/apple';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { pushSmartToast } from '@/components/ui/SmartToast';
 import {
   CalendarPlus,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
   Download,
+  ImagePlus,
   Layers,
   Map as MapIcon,
   Pencil,
@@ -45,6 +48,8 @@ export default function CourseOverview() {
 
   const [curriculumOpen, setCurriculumOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [paceOpen, setPaceOpen] = useState(false);
+  const [coverBusy, setCoverBusy] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editObjective, setEditObjective] = useState('');
   const [editDifficulty, setEditDifficulty] = useState<
@@ -139,10 +144,37 @@ export default function CourseOverview() {
       {/* Editorial Header Card */}
       <header className="apple-grouped-surface relative rounded-locus-lg border border-[var(--border-subtle)] p-5 sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
-          {/* Left: 16:9 Artwork with Netflix Gradient Scrim */}
-          <div className="course-art relative grid aspect-video w-full shrink-0 place-items-center overflow-hidden rounded-locus-md bg-black sm:w-56 md:w-72">
+          {/* Left: 16:9 Editable Course Cover with Gradient Scrim */}
+          <div className="course-art group relative grid aspect-video w-full shrink-0 place-items-center overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-black sm:w-64 md:w-80">
             <CourseArtwork title={batch.title} url={batch.thumbnail_url} />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
+            <label
+              data-testid="course-change-cover-btn"
+              className="absolute right-2.5 bottom-2.5 z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/20 bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md transition hover:bg-black/85"
+            >
+              <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{coverBusy ? 'Saving…' : 'Change Cover'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="sr-only"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  setCoverBusy(true);
+                  try {
+                    const dataUrl = await compressCourseCoverFile(f);
+                    setBatchGoalAndObjective(batch.id, { thumbnail_url: dataUrl });
+                    pushSmartToast('Course cover updated', 'success');
+                  } catch {
+                    pushSmartToast('Could not read that image file', 'error');
+                  } finally {
+                    setCoverBusy(false);
+                  }
+                }}
+              />
+            </label>
           </div>
 
           {/* Center: Title, Difficulty & Pace Pills, Objective, Linear Progress */}
@@ -261,7 +293,44 @@ export default function CourseOverview() {
           </div>
         </div>
       </header>
-      <CoursePace key={batch.id} batch={batch} videos={videos} expanded/>
+
+      {/* Up Next Lecture Strip + Collapsible What-if Pace Simulator */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {resumeVideo ? (
+          <button
+            type="button"
+            data-testid="course-overview-up-next-btn"
+            onClick={() => openPlayer(resumeVideo)}
+            className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-left transition hover:border-[var(--accent-border)]"
+          >
+            <div className="min-w-0">
+              <span className="block text-[10px] font-semibold tracking-wider text-[var(--accent-primary)] uppercase">
+                Up Next{nextGroup ? ` · ${nextGroup.title}` : ''}
+              </span>
+              <span className="mt-0.5 block line-clamp-1 text-xs font-semibold text-[var(--text-primary)]">
+                {resumeVideo.title}
+              </span>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-[11px] font-semibold text-[var(--accent-primary)]">
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+              Play
+            </span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-expanded={paceOpen}
+          onClick={() => setPaceOpen((v) => !v)}
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+        >
+          <span>What-if Pace</span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform ${paceOpen ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+      {paceOpen ? <CoursePace key={batch.id} batch={batch} videos={videos} expanded /> : null}
 
       {/* macOS Segmented Tab Bar: Episodes & Modules | Overview | Roadmap */}
       <AppleSegmentedControl<'Episodes & Modules' | 'Overview' | 'Roadmap'>

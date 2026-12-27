@@ -666,8 +666,33 @@ export function VirtualPdfCanvas({
     [basePageSize.height, pageScale, pageGap],
   );
 
+  // Exact zoomed pixel width so left+right horizontal panning never clips into negative X
+  const zoomedContentWidth = useMemo(() => {
+    const pageW = Math.ceil(basePageSize.width * pageScale);
+    return spreadActive ? pageW * 2 + 16 + horizontalPadding : pageW + horizontalPadding;
+  }, [basePageSize.width, pageScale, spreadActive, horizontalPadding]);
+
+  const stageWidth = Math.max(containerWidth, zoomedContentWidth);
+  const stageWidthRef = useRef(stageWidth);
+  stageWidthRef.current = stageWidth;
+  const estimatedRowHeightRef = useRef(estimatedRowHeight);
+  estimatedRowHeightRef.current = estimatedRowHeight;
+  const pageGapRef = useRef(pageGap);
+  pageGapRef.current = pageGap;
+
   const rowCount =
     singlePage && numPages ? 1 : spreadActive ? Math.ceil(numPages / 2) : numPages;
+  const rowCountRef = useRef(rowCount);
+  rowCountRef.current = rowCount;
+
+  // Google Drive-style focal-point zoom anchor (preserves exact pixel under fingers/center)
+  const zoomAnchorRef = useRef<{
+    viewportX: number;
+    viewportY: number;
+    contentRatioX: number;
+    row: number;
+    rowOffsetRatio: number;
+  } | null>(null);
 
   // Strict O(1) virtualizer — overscan: 1 mounts only visible row ± 1
   const virtualizer = useVirtualizer({
@@ -677,23 +702,55 @@ export function VirtualPdfCanvas({
     overscan: 1,
   });
 
-  const previousRow = useRef({ height: estimatedRowHeight, gap: pageGap });
+  const previousMetrics = useRef({
+    height: estimatedRowHeight,
+    gap: pageGap,
+    stageWidth,
+  });
   useLayoutEffect(() => {
-    const old = previousRow.current;
-    previousRow.current = { height: estimatedRowHeight, gap: pageGap };
+    const old = previousMetrics.current;
+    previousMetrics.current = { height: estimatedRowHeight, gap: pageGap, stageWidth };
     const el = scrollRef.current;
-    const top = el?.scrollTop ?? 0;
-    const row = Math.max(0, Math.min(rowCount - 1, Math.floor(top / old.height)));
-    const ratio = (top - row * old.height) / Math.max(1, old.height - old.gap);
     virtualizer.measure();
-    if (!el || !rowCount || old.height === estimatedRowHeight) return;
+    if (!el || !rowCount) return;
+    if (old.height === estimatedRowHeight && old.stageWidth === stageWidth) return;
+
+    const explicitAnchor = zoomAnchorRef.current;
+    zoomAnchorRef.current = null;
+
+    const viewportX = explicitAnchor ? explicitAnchor.viewportX : el.clientWidth / 2;
+    const viewportY = explicitAnchor ? explicitAnchor.viewportY : el.clientHeight / 2;
+    const docY = el.scrollTop + viewportY;
+    const row = explicitAnchor
+      ? explicitAnchor.row
+      : Math.max(0, Math.min(rowCount - 1, Math.floor(docY / Math.max(1, old.height))));
+    const rowOffsetRatio = explicitAnchor
+      ? explicitAnchor.rowOffsetRatio
+      : (docY - row * old.height) / Math.max(1, old.height - old.gap);
+    const contentRatioX = explicitAnchor
+      ? explicitAnchor.contentRatioX
+      : (el.scrollLeft + viewportX) / Math.max(1, old.stageWidth);
+
+    const targetScrollTop = Math.max(
+      0,
+      row * estimatedRowHeight + rowOffsetRatio * Math.max(1, estimatedRowHeight - pageGap) - viewportY,
+    );
+    const targetScrollLeft = Math.max(
+      0,
+      Math.min(
+        Math.max(0, stageWidth - el.clientWidth),
+        contentRatioX * stageWidth - viewportX,
+      ),
+    );
+
     const restore = () => {
-      el.scrollTop = row * estimatedRowHeight + ratio * (estimatedRowHeight - pageGap);
+      el.scrollTop = targetScrollTop;
+      el.scrollLeft = targetScrollLeft;
     };
     restore();
     const frame = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(frame);
-  }, [estimatedRowHeight, pageGap, rowCount, virtualizer]);
+  }, [estimatedRowHeight, pageGap, rowCount, stageWidth, virtualizer]);
 
   const isJumpingRef = useRef(false);
 
@@ -846,14 +903,18 @@ export function VirtualPdfCanvas({
   const singleTapTimerRef = useRef<number | null>(null);
 
   // Two-Stage GPU Finger Pinch-to-Zoom, Trackpad Ctrl+Wheel, and Double-Tap Smart Zoom
+  // Enabled in BOTH full PDF Studio and compact Floating PDF Window whenever onZoomChange is wired
+  const canZoom = Boolean(onZoomChange);
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || compact) return;
+    if (!el || !canZoom) return;
 
     let pinchStartDist = 0;
     let pinchStartZoom = 1;
     let pinchOriginX = 0;
     let pinchOriginY = 0;
+    let pinchClientX = 0;
+    let pinchClientY = 0;
     let pendingTargetZoom = zoomRef.current;
     let isPinching = false;
     let wheelActive = false;
@@ -867,15 +928,30 @@ export function VirtualPdfCanvas({
     let touchStartY = 0;
     let touchMoved = false;
 
-    const scheduleCommit = (nextZoom: number) => {
+    const captureFocalAnchor = (clientX: number, clientY: number) => {
+      const rect = el.getBoundingClientRect();
+      const viewportX = Math.max(0, Math.min(el.clientWidth, clientX - rect.left));
+      const viewportY = Math.max(0, Math.min(el.clientHeight, clientY - rect.top));
+      const rowH = Math.max(1, estimatedRowHeightRef.current);
+      const gap = pageGapRef.current;
+      const rows = Math.max(1, rowCountRef.current);
+      const docY = el.scrollTop + viewportY;
+      const row = Math.max(0, Math.min(rows - 1, Math.floor(docY / rowH)));
+      const rowOffsetRatio = (docY - row * rowH) / Math.max(1, rowH - gap);
+      const contentRatioX = (el.scrollLeft + viewportX) / Math.max(1, stageWidthRef.current);
+      zoomAnchorRef.current = { viewportX, viewportY, contentRatioX, row, rowOffsetRatio };
+    };
+
+    const scheduleCommit = (nextZoom: number, anchorClientX: number, anchorClientY: number) => {
       if (commitTimer !== null) window.clearTimeout(commitTimer);
       commitTimer = window.setTimeout(() => {
         wheelActive = false;
+        captureFocalAnchor(anchorClientX, anchorClientY);
         onZoomChangeRef.current?.(nextZoom);
         window.requestAnimationFrame(() => {
           setVisualPinch(null);
         });
-      }, 120);
+      }, 110);
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -890,9 +966,11 @@ export function VirtualPdfCanvas({
         const t1 = e.touches[1]!;
         pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
         pinchStartZoom = zoomRef.current;
+        pinchClientX = (t0.clientX + t1.clientX) / 2;
+        pinchClientY = (t0.clientY + t1.clientY) / 2;
         const rect = el.getBoundingClientRect();
-        pinchOriginX = (t0.clientX + t1.clientX) / 2 - rect.left + el.scrollLeft;
-        pinchOriginY = (t0.clientY + t1.clientY) / 2 - rect.top + el.scrollTop;
+        pinchOriginX = pinchClientX - rect.left + el.scrollLeft;
+        pinchOriginY = pinchClientY - rect.top + el.scrollTop;
         pendingTargetZoom = pinchStartZoom;
         return;
       }
@@ -910,8 +988,10 @@ export function VirtualPdfCanvas({
         e.preventDefault();
         const t0 = e.touches[0]!;
         const t1 = e.touches[1]!;
+        pinchClientX = (t0.clientX + t1.clientX) / 2;
+        pinchClientY = (t0.clientY + t1.clientY) / 2;
         const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-        const nextZoom = computePinchScale(pinchStartZoom, pinchStartDist, dist, 0.65, 3.0);
+        const nextZoom = computePinchScale(pinchStartZoom, pinchStartDist, dist, 0.5, 4.0);
         pendingTargetZoom = nextZoom;
         const ratio = nextZoom / Math.max(0.1, zoomRef.current);
         setVisualPinch({
@@ -930,11 +1010,11 @@ export function VirtualPdfCanvas({
     const onTouchEnd = (e: TouchEvent) => {
       if (isPinching && e.touches.length < 2) {
         isPinching = false;
-        scheduleCommit(pendingTargetZoom);
+        scheduleCommit(pendingTargetZoom, pinchClientX, pinchClientY);
         return;
       }
 
-      // Double-tap smart zoom (Fit Width <-> 1.6x) when in select mode on touch devices
+      // Double-tap smart zoom (Fit Width <-> 1.75x) anchored at tap point
       if (!touchMoved && e.changedTouches.length === 1 && toolRef.current === 'select') {
         const target = e.target as HTMLElement | null;
         if (
@@ -958,7 +1038,8 @@ export function VirtualPdfCanvas({
           }
           lastTapTime = 0;
           lastDoubleTapAtRef.current = now;
-          const nextZoom = zoomRef.current > 1.15 ? 1 : 1.6;
+          const nextZoom = zoomRef.current > 1.15 ? 1 : 1.75;
+          captureFocalAnchor(t.clientX, t.clientY);
           onZoomChangeRef.current?.(nextZoom);
         } else {
           lastTapTime = now;
@@ -977,8 +1058,8 @@ export function VirtualPdfCanvas({
         wheelPendingZoom = zoomRef.current;
       }
       wheelPendingZoom = Math.max(
-        0.65,
-        Math.min(3.0, Number((wheelPendingZoom * Math.exp(-e.deltaY * 0.008)).toFixed(3))),
+        0.5,
+        Math.min(4.0, Number((wheelPendingZoom * Math.exp(-e.deltaY * 0.008)).toFixed(3))),
       );
       const rect = el.getBoundingClientRect();
       const ox = e.clientX - rect.left + el.scrollLeft;
@@ -988,7 +1069,7 @@ export function VirtualPdfCanvas({
         originX: ox,
         originY: oy,
       });
-      scheduleCommit(wheelPendingZoom);
+      scheduleCommit(wheelPendingZoom, e.clientX, e.clientY);
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -1006,7 +1087,7 @@ export function VirtualPdfCanvas({
       el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [compact]);
+  }, [canZoom]);
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (tool !== 'select') return;
@@ -1069,12 +1150,12 @@ export function VirtualPdfCanvas({
       }}
       className={cn(
         'relative w-full overflow-y-auto',
-        zoom > 1.02 ? 'overflow-x-auto' : 'overflow-x-hidden',
+        stageWidth > containerWidth ? 'overflow-x-auto' : 'overflow-x-hidden',
         fillHeight
-          ? 'h-full px-1.5 py-2.5'
+          ? 'h-full py-2.5'
           : compact
-            ? 'h-[480px] px-1.5 py-3'
-            : 'h-full px-1.5 py-4 sm:px-5 sm:py-6',
+            ? 'h-[480px] py-3'
+            : 'h-full py-4 sm:py-6',
       )}
     >
       {isLoadingDoc ? (
@@ -1089,7 +1170,7 @@ export function VirtualPdfCanvas({
         <div
           style={{
             height: `${virtualizer.getTotalSize()}px`,
-            width: zoom > 1.02 ? 'max-content' : '100%',
+            width: `${stageWidth}px`,
             minWidth: '100%',
             position: 'relative',
             transform: visualPinch ? `scale(${visualPinch.scale})` : undefined,

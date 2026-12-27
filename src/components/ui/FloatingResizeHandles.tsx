@@ -13,42 +13,42 @@ const EDGE_HANDLES: ReadonlyArray<{
 }> = [
   {
     edge: 'n',
-    className: 'inset-x-4 top-0 h-2 cursor-ns-resize',
+    className: 'inset-x-5 top-0 h-3 cursor-ns-resize sm:inset-x-4 sm:h-2',
     label: 'Resize top edge',
   },
   {
     edge: 's',
-    className: 'inset-x-4 bottom-0 h-2 cursor-ns-resize',
+    className: 'inset-x-5 bottom-0 h-3 cursor-ns-resize sm:inset-x-4 sm:h-2',
     label: 'Resize bottom edge',
   },
   {
     edge: 'w',
-    className: 'inset-y-4 left-0 w-2 cursor-ew-resize',
+    className: 'inset-y-5 left-0 w-3 cursor-ew-resize sm:inset-y-4 sm:w-2',
     label: 'Resize left edge',
   },
   {
     edge: 'e',
-    className: 'inset-y-4 right-0 w-2 cursor-ew-resize',
+    className: 'inset-y-5 right-0 w-3 cursor-ew-resize sm:inset-y-4 sm:w-2',
     label: 'Resize right edge',
   },
   {
     edge: 'nw',
-    className: 'top-0 left-0 h-4 w-4 cursor-nwse-resize',
+    className: 'top-0 left-0 h-5 w-5 cursor-nwse-resize sm:h-4 sm:w-4',
     label: 'Resize top-left corner',
   },
   {
     edge: 'ne',
-    className: 'top-0 right-0 h-4 w-4 cursor-nesw-resize',
+    className: 'top-0 right-0 h-5 w-5 cursor-nesw-resize sm:h-4 sm:w-4',
     label: 'Resize top-right corner',
   },
   {
     edge: 'sw',
-    className: 'bottom-0 left-0 h-4 w-4 cursor-nesw-resize',
+    className: 'bottom-0 left-0 h-5 w-5 cursor-nesw-resize sm:h-4 sm:w-4',
     label: 'Resize bottom-left corner',
   },
   {
     edge: 'se',
-    className: 'right-0 bottom-0 h-5 w-5 cursor-nwse-resize',
+    className: 'right-0 bottom-0 h-6 w-6 cursor-nwse-resize sm:h-5 sm:w-5',
     label: 'Resize bottom-right corner',
   },
 ];

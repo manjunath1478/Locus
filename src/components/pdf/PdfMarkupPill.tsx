@@ -12,6 +12,7 @@ import {
   Redo2,
   Shapes,
   Square,
+  Trash2,
   Type,
   Undo2,
   X,
@@ -37,6 +38,7 @@ export interface PdfMarkupPillProps {
   onChangeHighlightColor: (hex: string) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onClearPage?: () => void;
   onClose: () => void;
 }
 
@@ -55,6 +57,7 @@ export function PdfMarkupPill({
   onChangeHighlightColor,
   onUndo,
   onRedo,
+  onClearPage,
   onClose,
 }: PdfMarkupPillProps) {
   const showColorSubbar =
@@ -149,17 +152,35 @@ export function PdfMarkupPill({
         </div>
       ) : null}
 
-      {/* Primary Markup Tool Strip */}
+      {/* Contextual Eraser Sub-bar with Clear Page action */}
+      {tool === 'eraser' ? (
+        <div className="flex items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-3 py-1 text-xs text-[var(--text-secondary)] shadow-2xl backdrop-blur-xl">
+          <span>Swipe ink, highlights, or notes to erase</span>
+          {onClearPage ? (
+            <button
+              type="button"
+              onClick={onClearPage}
+              data-testid="pdf-eraser-clear-page"
+              className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-500 transition hover:bg-rose-500/25"
+            >
+              <Trash2 className="h-3 w-3" aria-hidden="true" />
+              <span>Clear Page</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Primary Markup Tool Strip (Eraser placed front-and-center next to Pen) */}
       <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-locus-md border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-2 py-1.5 text-[var(--text-primary)] shadow-[0_14px_36px_rgba(0,0,0,0.3)] backdrop-blur-xl">
         {(
           [
             { id: 'select' as const, label: 'Select', icon: MousePointer2 },
             { id: 'highlight' as const, label: 'Highlight', icon: Highlighter },
             { id: 'pen' as const, label: 'Pen', icon: PenTool },
+            { id: 'eraser' as const, label: 'Eraser', icon: Eraser },
             { id: 'shape' as const, label: 'Shape', icon: Shapes },
             { id: 'text' as const, label: 'Text', icon: Type },
             { id: 'comment' as const, label: 'Comment', icon: MessageSquare },
-            { id: 'eraser' as const, label: 'Eraser', icon: Eraser },
             { id: 'snip' as const, label: 'Snip', icon: Crop },
           ]
         ).map((item) => {

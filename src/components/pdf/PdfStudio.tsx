@@ -2483,6 +2483,18 @@ export function PdfStudio({
                 onChangeHighlightColor={setHighlightColor}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
+                onClearPage={() => {
+                  const targetMatId = focusedPane === 'split' && splitMaterialId ? splitMaterialId : activeTabId;
+                  if (!targetMatId) return;
+                  commitPageAnnotation(targetMatId, currentPage, {
+                    strokes: [],
+                    highlights: [],
+                    comments: [],
+                    shapes: [],
+                    textNotes: [],
+                    textHighlights: [],
+                  });
+                }}
                 onClose={() => {
                   setMarkupOpen(false);
                   setTool('select');

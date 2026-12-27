@@ -148,8 +148,10 @@ export function CourseRoadmapBoard({ batch, videos, activeVideoId, onOpenAiSylla
 
         {/* Search + Re-Modularize + Overflow + Resume */}
         <div className="flex flex-wrap items-center gap-2">
-          <ShareButton kind="Roadmap" title={batch.title} content={JSON.stringify(groups.map(g=>({title:g.title,items:g.items.map(v=>({title:v.title,durationSec:v.duration_sec,youtubeId:v.youtube_id}))})))}/>
-          <div className="relative w-36 sm:w-44">
+          <div className="hidden sm:inline-flex">
+            <ShareButton kind="Roadmap" title={batch.title} content={JSON.stringify(groups.map(g=>({title:g.title,items:g.items.map(v=>({title:v.title,durationSec:v.duration_sec,youtubeId:v.youtube_id}))})))}/>
+          </div>
+          <div className="relative min-w-0 flex-1 sm:w-44 sm:flex-none">
             <Search
               className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
               aria-hidden="true"
@@ -177,7 +179,7 @@ export function CourseRoadmapBoard({ batch, videos, activeVideoId, onOpenAiSylla
           <button
             type="button"
             onClick={onOpenAiSyllabus}
-            className="inline-flex h-9 items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
+            className="hidden h-9 items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] sm:inline-flex"
           >
             <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
             <span>Re-Modularize</span>
@@ -187,10 +189,19 @@ export function CourseRoadmapBoard({ batch, videos, activeVideoId, onOpenAiSylla
             label="Roadmap actions"
             headerSlot={
               <div className="px-2 py-1 [&_button]:flex [&_button]:w-full [&_button]:items-center [&_button]:gap-2 [&_button]:rounded-locus-sm [&_button]:px-2 [&_button]:py-1.5 [&_button]:text-left [&_button]:text-xs [&_button]:font-medium">
+                <div className="sm:hidden">
+                  <ShareButton kind="Roadmap" title={batch.title} content={JSON.stringify(groups.map(g=>({title:g.title,items:g.items.map(v=>({title:v.title,durationSec:v.duration_sec,youtubeId:v.youtube_id}))})))}/>
+                </div>
                 <DeleteCourseButton batch={batch} leaveCourse />
               </div>
             }
             items={[
+              {
+                id: 'remodularize',
+                label: 'Re-Modularize with AI',
+                icon: <Sparkles className="h-3.5 w-3.5" />,
+                onSelect: onOpenAiSyllabus,
+              },
               {
                 id: 'sync-planner',
                 label: 'Sync to Planner',

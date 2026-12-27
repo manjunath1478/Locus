@@ -42,17 +42,8 @@ function SeekText({ text }: { text: string }) {
   );
 }
 
-export function TimeLeft({ duration, start = 0 }: { duration: number; start?: number }) {
-  const rate = usePlayerStore((s) => s.playbackRate);
-  const seconds = usePlayerStore((s) => Math.floor(s.currentTime));
-  const live = usePlayerStore((s) => s.duration);
-  const left = Math.max(0, (duration || live) - Math.max(0, seconds - start));
-  return (
-    <span className="font-mono text-[var(--text-secondary)]">
-      {duration || live ? Math.ceil(left / 60 / rate) + 'm left @ ' : ''}
-      {rate}x
-    </span>
-  );
+export function TimeLeft({ duration: _duration, start: _start = 0 }: { duration: number; start?: number }) {
+  return null;
 }
 
 export function InsertTimestamp({ insert }: { insert: (time: string) => void }) {
@@ -329,11 +320,11 @@ export function LessonDock({
 
   const baseItems: Array<{ id: string; label: string; badge?: number }> = [
     ...(extraTabs ?? []).map((t) => ({ id: t.id, label: t.label })),
-    { id: '0', label: 'Overview & Resources' },
-    { id: '1', label: 'Top Comments' },
+    { id: '0', label: 'Overview' },
+    { id: '1', label: 'Comments' },
     {
       id: '2',
-      label: 'Saved Notes',
+      label: 'Notes',
       badge: count > 0 ? count : undefined,
     },
   ];
@@ -371,7 +362,7 @@ export function LessonDock({
           />
         </div>
       </div>
-      <div role="tabpanel" className="space-y-3 p-4 text-sm leading-relaxed">
+      <div role="tabpanel" className="space-y-3 p-4 pb-28 text-sm leading-relaxed md:pb-4">
         {activeExtra ? (
           activeExtra.content
         ) : (

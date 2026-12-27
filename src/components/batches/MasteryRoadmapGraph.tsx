@@ -193,26 +193,37 @@ export default function MasteryRoadmapGraph({
       'items' in v ? v.videoIds.includes(activeVideoId ?? '') : v.id === activeVideoId,
     ) ?? items[0];
   const target = nodes.filter((n) => n.id === active?.id);
-  const fit = { padding: 0.16, maxZoom: 1.05, minZoom: 0.65 };
+  const fit = { padding: 0.16, maxZoom: 1.05, minZoom: 0.25 };
 
   return (
     <div className="study-flow" style={{ containerType: 'inline-size' }}>
       <div className="study-panel study-row canvas-tools">
         <button
           disabled={!target.length}
-          onClick={() => void flow.current?.fitView({ ...fit, nodes: target, minZoom: 0.8 })}
+          onClick={() => void flow.current?.fitView({ ...fit, nodes: target, minZoom: 0.65 })}
         >
           Focus Active
         </button>
         <button onClick={() => void flow.current?.fitView(fit)}>Fit All</button>
-        {focus && <button onClick={() => drill('')}>← Back to All Modules</button>}
-        {['All', 'Active', 'High-Yield', 'Mastered', '70/30 Exam Crunch'].map((f) => (
+        {focus && <button onClick={() => drill('')}>← All Modules</button>}
+        {['All', 'Active', 'High-Yield'].map((f) => (
           <button key={f} aria-pressed={f === filter} onClick={() => set(f)}>
+            {f}
+          </button>
+        ))}
+        {['Mastered', '70/30 Exam Crunch'].map((f) => (
+          <button
+            key={f}
+            className="hidden sm:inline-flex"
+            aria-pressed={f === filter}
+            onClick={() => set(f)}
+          >
             {f}
           </button>
         ))}
         {filter === '70/30 Exam Crunch' && (
           <button
+            className="hidden sm:inline-flex"
             onClick={() => {
               useBatchStore.getState().syncBatchToPlanner(batch.id, batch.workspace_ids[0], {
                 ids: path.criticalNodeIds,
@@ -224,7 +235,7 @@ export default function MasteryRoadmapGraph({
             Plan {path.crunchHours.toFixed(1)}h
           </button>
         )}
-        <button onClick={() => layout(!vertical)}>
+        <button className="hidden sm:inline-flex" onClick={() => layout(!vertical)}>
           {vertical ? 'Vertical' : 'Horizontal'}
         </button>
         <button className="hidden sm:block" aria-pressed={mini} onClick={() => toggle(!mini)}>
@@ -240,12 +251,17 @@ export default function MasteryRoadmapGraph({
           edges={edges}
           nodesDraggable={false}
           nodesConnectable={false}
+          zoomOnPinch
+          panOnDrag
+          preventScrolling
+          proOptions={{ hideAttribution: true }}
           fitView
           onInit={(v) => {
             flow.current = v;
           }}
-          fitViewOptions={{ ...fit, nodes: target, minZoom: 0.8 }}
-          minZoom={0.65}
+          fitViewOptions={{ ...fit, nodes: target, minZoom: 0.65 }}
+          minZoom={0.2}
+          maxZoom={2.5}
           onNodeClick={(_, node) => {
             const item = items.find((x) => x.id === node.id);
             if (item) {

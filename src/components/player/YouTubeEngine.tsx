@@ -177,9 +177,9 @@ export const YouTubeEngine = memo(function YouTubeEngine({
       src: `https://www.youtube.com/watch?v=${youtubeId}`,
       engine: {
         youtube: {
-          controls: 0,
-          fs: 0,
-          disablekb: 1,
+          controls: cleanEmbedMode ? 0 : 1,
+          fs: cleanEmbedMode ? 0 : 1,
+          disablekb: cleanEmbedMode ? 1 : 0,
           modestbranding: 1,
           rel: 0,
           iv_load_policy: 3,

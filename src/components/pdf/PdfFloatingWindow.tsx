@@ -15,6 +15,8 @@ import {
   Maximize2,
   Minimize2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { VirtualPdfCanvas } from '@/components/pdf/VirtualPdfCanvas';
 import { FloatingResizeHandles } from '@/components/ui/FloatingResizeHandles';
@@ -330,8 +332,45 @@ export function PdfFloatingWindow() {
           </span>
         </div>
 
-        {/* Page Nav + Controls */}
+        {/* Zoom + Page Nav + Controls */}
         <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() =>
+              updatePopout({
+                zoom: Math.max(0.5, Number((popout.zoom - 0.2).toFixed(2))),
+              })
+            }
+            disabled={popout.zoom <= 0.5}
+            aria-label="Zoom out PDF"
+            title="Zoom out"
+            className="inline-flex h-7 w-6 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-pill-track)] disabled:opacity-35"
+          >
+            <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => updatePopout({ zoom: 1 })}
+            title="Reset zoom to 100%"
+            className="rounded-full px-1 font-mono text-[10px] tabular-nums text-[var(--text-muted)] hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)]"
+          >
+            {Math.round(popout.zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              updatePopout({
+                zoom: Math.min(4.0, Number((popout.zoom + 0.2).toFixed(2))),
+              })
+            }
+            disabled={popout.zoom >= 4.0}
+            aria-label="Zoom in PDF"
+            title="Zoom in"
+            className="inline-flex h-7 w-6 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-pill-track)] disabled:opacity-35"
+          >
+            <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <span className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
           <button
             type="button"
             onClick={() => jumpPopoutPage(popout.currentPage - 1)}
@@ -341,7 +380,7 @@ export function PdfFloatingWindow() {
           >
             <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <span className="px-1 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+          <span className="px-0.5 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
             {popout.currentPage}/{popout.numPages}
           </span>
           <button
@@ -409,6 +448,7 @@ export function PdfFloatingWindow() {
           getPageAnnotation={getPageAnnotation}
           onCommitPageAnnotation={handleCommitAnnotation}
           onAddCommentPin={() => {}}
+          onZoomChange={(nextZoom) => updatePopout({ zoom: nextZoom })}
           onDocumentReady={({ numPages }) => updatePopout({ numPages })}
           onActivePageChange={(p) => updatePopout({ currentPage: p })}
         />

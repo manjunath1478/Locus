@@ -583,32 +583,13 @@ function LocusPlayerStage({
       singleTapTimerRef.current = null;
     }
     toggleCleanEmbedMode();
-    if (switchingToNative) {
-      setQualityUnlockSecondsLeft(8);
-    } else {
-      setQualityUnlockSecondsLeft(null);
-    }
+    setQualityUnlockSecondsLeft(null);
     showPlayerToast(
       switchingToNative
-        ? 'YT Quality Gear unlocked for 8s'
+        ? 'YouTube Quality Gear unlocked — click Lock LOCUS Player when done'
         : 'LOCUS clean click-shield locked',
     );
   }, [toggleCleanEmbedMode, showPlayerToast]);
-
-  // 8-second auto-relock timer after tapping "Unlock YT Quality Gear"
-  useEffect(() => {
-    if (cleanEmbedMode || qualityUnlockSecondsLeft === null) return;
-    if (qualityUnlockSecondsLeft <= 0) {
-      setQualityUnlockSecondsLeft(null);
-      setCleanEmbedMode(true);
-      showPlayerToast('LOCUS clean click-shield re-locked');
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setQualityUnlockSecondsLeft((prev) => (prev !== null ? prev - 1 : null));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [cleanEmbedMode, qualityUnlockSecondsLeft, setCleanEmbedMode, showPlayerToast]);
 
   useEffect(() => {
     setEndRevisedDone(Boolean(video.is_completed));
@@ -2093,7 +2074,7 @@ function LocusPlayerStage({
               : 'w-full shrink-0 flex-col overflow-visible rounded-none border-y sm:rounded-locus-md sm:border border-[var(--border-subtle)] shadow-[var(--shadow-card)]',
         )}
       >
-        {/* Left/Primary Video Stage (Compact 42vh desktop / 68vh Theater / 34dvh mobile) */}
+        {/* Left/Primary Video Stage — width-driven 16:9 fit with subtle Ambient Blur backdrop for vertical/4:3 videos */}
         <div
           ref={assignVideoStageRef}
           data-testid="locus-video-stage"
@@ -2102,12 +2083,27 @@ function LocusPlayerStage({
             isInFullscreenMode
               ? 'h-full min-w-0 flex-1'
               : isTheater
-                ? 'aspect-video w-full shrink-0 rounded-none max-h-[34dvh] lg:h-[min(68vh,620px)] lg:max-h-[68vh] lg:w-auto lg:max-w-full mx-auto'
+                ? 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[72vh] mx-auto'
                 : dataSaverMode
-                  ? 'aspect-video w-full shrink-0 rounded-none max-h-[30dvh] lg:h-[min(36vh,320px)] lg:max-h-[36vh] lg:w-auto lg:max-w-full mx-auto'
-                  : 'aspect-video w-full shrink-0 rounded-none max-h-[34dvh] lg:h-[min(42vh,380px)] lg:max-h-[42vh] lg:w-auto lg:max-w-full mx-auto',
+                  ? 'aspect-video w-full shrink-0 rounded-none max-h-[34dvh] lg:max-h-[48vh] mx-auto'
+                  : 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[64vh] mx-auto',
           )}
         >
+          {/* Subtle Ambient Blur backdrop for vertical/4:3 videos — never zooms or crops the video */}
+          {!isMiniPlayer && (video.youtube_id || batch?.thumbnail_url) ? (
+            <img
+              src={
+                video.youtube_id
+                  ? getYouTubeThumbnail(video.youtube_id, 'hqdefault')
+                  : (batch?.thumbnail_url ?? '')
+              }
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl saturate-125"
+            />
+          ) : null}
+
           {/* Strict Click-to-Load & Single-Engine Guard: hand off media engine cleanly when Mini Window is active */}
           {isMiniPlayer ? (
             <div

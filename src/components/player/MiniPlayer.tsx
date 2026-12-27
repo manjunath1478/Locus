@@ -29,7 +29,9 @@ import {
 import { Html5Engine } from '@/components/player/Html5Engine';
 import { LocusVideoPlayer } from '@/components/player/locusVideoPlayer';
 import { YouTubeEngine } from '@/components/player/YouTubeEngine';
+import { FloatingResizeHandles } from '@/components/ui/FloatingResizeHandles';
 import { pushSmartToast } from '@/components/ui/SmartToast';
+import { resizeFloatingWindowRect, type ResizeEdge } from '@/lib/pdfUtils';
 import { cn } from '@/lib/utils';
 import { cleanYouTubeTitle, formatTimestamp, getYouTubeThumbnail } from '@/lib/youtube';
 import { useBatchStore } from '@/stores/useBatchStore';
@@ -97,6 +99,7 @@ export function MiniPlayer() {
   const addVideoNote = useBatchStore((s) => s.addVideoNote);
 
   const [sizePreset, setSizePreset] = useState<MiniSizePreset>('md');
+  const [customWidth, setCustomWidth] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -105,14 +108,30 @@ export function MiniPlayer() {
   const [zIndex, setZIndex] = useState(72);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
   const [scrubPreviewSec, setScrubPreviewSec] = useState<number | null>(null);
 
   const windowRef = useRef<HTMLDivElement | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const dragRef = useRef<{
     startX: number;
     startY: number;
     origX: number;
     origY: number;
+    width: number;
+    height: number;
+    liveX: number;
+    liveY: number;
+  } | null>(null);
+  const resizeRef = useRef<{
+    edge: ResizeEdge;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    chromeH: number;
   } | null>(null);
   const wasOnActiveBatchPageRef = useRef(false);
   const autoOpenedRef = useRef(false);
@@ -148,10 +167,11 @@ export function MiniPlayer() {
   }, [activeTrack, isOnActiveBatchPage, setMiniPlayer]);
 
   const effectiveWidth = useMemo(() => {
-    if (typeof window === 'undefined') return SIZE_WIDTHS[sizePreset];
-    const maxW = Math.max(280, window.innerWidth - 20);
-    return Math.min(SIZE_WIDTHS[sizePreset], maxW);
-  }, [sizePreset]);
+    const targetW = customWidth ?? SIZE_WIDTHS[sizePreset];
+    if (typeof window === 'undefined') return targetW;
+    const maxW = Math.max(220, window.innerWidth - 20);
+    return Math.max(220, Math.min(targetW, maxW));
+  }, [customWidth, sizePreset]);
 
   // Keep dragged position inside viewport when size preset or browser resizes
   useEffect(() => {
@@ -166,6 +186,65 @@ export function MiniPlayer() {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, [isMiniPlayer, effectiveWidth, collapsed, position !== null]);
+
+  // Window-level pointer tracking for 8-direction all-side resizing
+  useEffect(() => {
+    if (!isResizing) return;
+    const handleMove = (e: PointerEvent) => {
+      const rs = resizeRef.current;
+      if (!rs) return;
+      const dx = e.clientX - rs.startX;
+      const dy = e.clientY - rs.startY;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const minW = Math.min(220, vw - 20);
+      const maxW = Math.max(minW, Math.min(720, vw - 20));
+      const raw = resizeFloatingWindowRect(
+        { x: rs.origX, y: rs.origY, width: rs.origW, height: rs.origH },
+        rs.edge,
+        dx,
+        dy,
+        vw,
+        vh,
+        { minWidth: minW, minHeight: collapsed ? 104 : 210, margin: 10 },
+      );
+
+      let nextW = Math.max(minW, Math.min(maxW, raw.width));
+      let nextX = raw.x;
+      let nextY = raw.y;
+
+      // Pure vertical edge drag (n/s) scales width proportionally to preserve 16:9 video
+      if (!collapsed && (rs.edge === 'n' || rs.edge === 's')) {
+        const videoH = Math.max(110, raw.height - rs.chromeH);
+        nextW = Math.max(minW, Math.min(maxW, Math.round(videoH * (16 / 9))));
+      }
+
+      if (rs.edge.includes('w')) {
+        nextX = Math.max(10, rs.origX + (rs.origW - nextW));
+      }
+      const estH = collapsed ? rs.origH : Math.round(nextW * (9 / 16) + rs.chromeH);
+      if (rs.edge.includes('n')) {
+        nextY = Math.max(10, rs.origY + (rs.origH - estH));
+      }
+      const clamped = clampPosition(nextX, nextY, nextW, estH);
+      setCustomWidth(nextW);
+      setPosition(clamped);
+    };
+
+    const handleEnd = () => {
+      resizeRef.current = null;
+      setIsResizing(false);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleEnd);
+      window.removeEventListener('pointercancel', handleEnd);
+    };
+  }, [collapsed, isResizing]);
 
   // Playlist neighbors for Prev / Next lecture inside the mini window
   const { prevVideo, nextVideo, activeBatch } = useMemo(() => {
@@ -266,10 +345,33 @@ export function MiniPlayer() {
     }
   }, [activeBatch, activeTrack, addVideoNote, noteSaving, noteText]);
 
+  const handleStartResize = (edge: ResizeEdge, e: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = windowRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setZIndex(requestTopZIndex());
+    const videoH = collapsed ? 0 : Math.round(rect.width * (9 / 16));
+    const chromeH = Math.max(84, Math.round(rect.height - videoH));
+    resizeRef.current = {
+      edge,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      origW: rect.width,
+      origH: rect.height,
+      chromeH,
+    };
+    setPosition({ x: rect.left, y: rect.top });
+    setIsResizing(true);
+  };
+
   const handleDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button, input, a')) return;
     const rect = windowRef.current?.getBoundingClientRect();
     if (!rect) return;
+    e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     setZIndex(requestTopZIndex());
     setIsDragging(true);
@@ -278,24 +380,48 @@ export function MiniPlayer() {
       startY: e.clientY,
       origX: rect.left,
       origY: rect.top,
+      width: rect.width,
+      height: rect.height,
+      liveX: rect.left,
+      liveY: rect.top,
     };
   };
 
   const handleDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    const h = windowRef.current?.offsetHeight ?? (collapsed ? 116 : 340);
+    const ds = dragRef.current;
+    if (!ds) return;
     const next = clampPosition(
-      dragRef.current.origX + (e.clientX - dragRef.current.startX),
-      dragRef.current.origY + (e.clientY - dragRef.current.startY),
-      effectiveWidth,
-      h,
+      ds.origX + (e.clientX - ds.startX),
+      ds.origY + (e.clientY - ds.startY),
+      ds.width,
+      ds.height,
     );
-    setPosition(next);
+    ds.liveX = next.x;
+    ds.liveY = next.y;
+    const tx = next.x - ds.origX;
+    const ty = next.y - ds.origY;
+    if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      if (windowRef.current) {
+        windowRef.current.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+      }
+    });
   };
 
   const handleDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
+    const ds = dragRef.current;
+    if (!ds) return;
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    if (windowRef.current) {
+      windowRef.current.style.transform = '';
+    }
+    const finalPos = { x: ds.liveX, y: ds.liveY };
     dragRef.current = null;
+    setPosition(finalPos);
     setIsDragging(false);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -331,6 +457,7 @@ export function MiniPlayer() {
       : null;
 
   const cycleSize = () => {
+    setCustomWidth(null);
     setSizePreset((prev) => (prev === 'sm' ? 'md' : prev === 'md' ? 'lg' : 'sm'));
   };
 
@@ -342,6 +469,7 @@ export function MiniPlayer() {
       style={{
         zIndex,
         width: effectiveWidth,
+        willChange: isDragging || isResizing ? 'transform, width' : undefined,
         ...(position
           ? { left: position.x, top: position.y }
           : { right: 16, bottom: 84 }),
@@ -349,17 +477,24 @@ export function MiniPlayer() {
       className={cn(
         'fixed flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0b0d14]/95 text-white shadow-[0_24px_64px_rgba(0,0,0,0.62)] backdrop-blur-2xl select-none',
         !position && 'md:bottom-5 md:right-5',
-        isDragging ? 'cursor-grabbing ring-2 ring-[var(--accent-primary)]/60' : '',
+        isDragging || isResizing ? 'cursor-grabbing ring-2 ring-[var(--accent-primary)]/60' : '',
       )}
     >
-      {/* Draggable Header Bar */}
+      {/* 8-Directional All-Side & Corner Resize Handles */}
+      <FloatingResizeHandles
+        testIdPrefix="mini-player"
+        onResizeStart={handleStartResize}
+      />
+
+      {/* Draggable Header Bar (GPU 60fps mobile touch-action: none) */}
       <div
         data-testid="mini-player-drag-handle"
         onPointerDown={handleDragStart}
         onPointerMove={handleDragMove}
         onPointerUp={handleDragEnd}
         onPointerCancel={handleDragEnd}
-        className="flex cursor-grab items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-2.5 py-1.5 active:cursor-grabbing"
+        style={{ touchAction: 'none' }}
+        className="flex cursor-grab items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-2.5 py-2 active:cursor-grabbing sm:py-1.5"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-white/40" aria-hidden="true" />
@@ -435,6 +570,7 @@ export function MiniPlayer() {
         className={cn(
           'relative w-full overflow-hidden bg-black transition-[height,opacity] duration-200',
           collapsed ? 'h-0 opacity-0 pointer-events-none' : 'aspect-video opacity-100',
+          isDragging || isResizing ? 'pointer-events-none' : '',
         )}
       >
         <LocusVideoPlayer>

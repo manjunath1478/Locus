@@ -88,10 +88,16 @@ export function AISideDrawer() {
 
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [itemCount, setItemCount] = useState<5 | 8 | 12>(8);
+  const [depthMode, setDepthMode] = useState<'quick' | 'exam' | 'deep'>('exam');
   const abortRef = useRef<AbortController | null>(null);
   const lastAutoTokenRef = useRef<number>(0);
 
   const activeTool = useMemo(() => getAIToolById(toolId), [toolId]);
+  const supportsCount = useMemo(
+    () => ['flashcard-generator', 'quiz-exam-maker', 'task-extractor', 'mindmap-architect'].includes(toolId),
+    [toolId],
+  );
 
   const navigateSafely = useCallback(
     (href: string) => {
@@ -129,8 +135,18 @@ export function AISideDrawer() {
     async (overridePrompt?: string) => {
       const targetToolId = toolId;
       const userPrompt = (overridePrompt ?? prompt).trim();
-      const effectivePrompt =
+      const basePrompt =
         userPrompt || activeTool.quickPrompts[0] || `Help with ${activeTool.title}`;
+      const depthHint =
+        depthMode === 'quick'
+          ? 'Keep it concise and high-signal.'
+          : depthMode === 'deep'
+            ? 'Include intuition, worked edge cases, and common exam traps.'
+            : 'Format for university exam mastery with crisp definitions and key distinctions.';
+      const countHint = supportsCount ? ` Generate ${itemCount} well-structured items.` : '';
+      const effectivePrompt = `${basePrompt}
+
+[Preferences: ${depthHint}${countHint}]`;
       if (streaming) return;
 
       abortRef.current?.abort('superseded');
@@ -219,7 +235,7 @@ export function AISideDrawer() {
         }
       }
     },
-    [toolId, prompt, streaming, activeTool, contextSnapshot, setRunState, resetQuizSelections],
+    [toolId, prompt, streaming, activeTool, contextSnapshot, setRunState, resetQuizSelections, depthMode, itemCount, supportsCount],
   );
 
   // Trigger auto-run when opened with `autoRun: true`
@@ -492,7 +508,7 @@ export function AISideDrawer() {
               />
             </div>
 
-            {/* Locked Page-Scoped Header */}
+            {/* Locked Page-Scoped Header — full title visible without awkward truncation */}
             <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <LumiAvatarStage
@@ -504,28 +520,25 @@ export function AISideDrawer() {
                   <ActiveIcon className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <h2 className="truncate font-display text-sm font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-                      {activeTool.title}
-                    </h2>
-                    <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
-                      {activeTool.badge}
-                    </span>
-                  </div>
+                  <h2 className="truncate font-display text-sm font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                    {activeTool.title}
+                  </h2>
+                  <span className="mt-0.5 inline-flex rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                    {activeTool.badge}
+                  </span>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <AppleButton
                   variant="ghost"
                   size="sm"
                   data-testid="ai-drawer-expand-btn"
                   onClick={handleExpandToStudio}
                   rightIcon={<ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />}
-                  title="Expand to AI Studio"
+                  title="Open full AI Studio"
                 >
-                  <span className="hidden sm:inline">Expand to AI Studio</span>
-                  <span className="sm:hidden">Studio</span>
+                  <span>Studio</span>
                 </AppleButton>
                 <AppleButton
                   variant="tonal"
@@ -576,6 +589,52 @@ export function AISideDrawer() {
                 ))}
               </div>
 
+              {/* Smart Tool Controls: Depth & Item Count */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <span className="mr-1 text-[10px] font-semibold text-[var(--text-muted)] uppercase">Depth</span>
+                  {([
+                    { id: 'quick', label: 'Quick' },
+                    { id: 'exam', label: 'Exam' },
+                    { id: 'deep', label: 'Deep' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDepthMode(opt.id)}
+                      className={cn(
+                        'rounded-full px-2 py-0.5 text-[10px] font-semibold transition',
+                        depthMode === opt.id
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {supportsCount && (
+                  <div className="flex items-center gap-1">
+                    <span className="mr-0.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase">Items</span>
+                    {([5, 8, 12] as const).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setItemCount(n)}
+                        className={cn(
+                          'rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition',
+                          itemCount === n
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                        )}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Input Form */}
               <form onSubmit={handleSubmit} className="space-y-2">
                 <AppleTextarea
@@ -622,6 +681,36 @@ export function AISideDrawer() {
               {error && (
                 <div className="rounded-locus-sm border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 [[data-mode=extra-dark]_&]:text-rose-300">
                   {error}
+                </div>
+              )}
+
+              {!streaming && !output && !thinking && !error && (
+                <div
+                  data-testid="ai-drawer-ready-card"
+                  className="space-y-2.5 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/55 p-3.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      Ready to build {activeTool.shortTitle}
+                    </span>
+                    <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                      1-tap Save included
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    Pick a starter prompt above or type your topic. Once generated, you can copy or save directly into your LOCUS workspace without leaving this page.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                    <span className="rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono">
+                      Enter
+                    </span>
+                    <span>to generate</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono">
+                      Shift + Enter
+                    </span>
+                    <span>new line</span>
+                  </div>
                 </div>
               )}
 

@@ -42,7 +42,8 @@ import {
   isPersonalizedYouTubeMixId,
   parseYouTubeInput,
 } from '@/lib/youtube';
-import { AlertTriangle, Flame, Folder, Play, Sparkles, Trophy } from 'lucide-react';
+import { compressCourseCoverFile } from '@/lib/courseCoverUtils';
+import { AlertTriangle, Flame, Folder, ImagePlus, Play, Sparkles, Trophy, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { WorkspaceBranch, treeBranchItemClass } from '@/components/ui/WorkspaceBranch';
 
@@ -179,6 +180,8 @@ export function CourseStudio({
   const [confirmDeleteModuleIdx, setConfirmDeleteModuleIdx] = useState<number | null>(null);
   const [meta, record] = useState<AiRunMeta>();
   const [aiRationale, setAiRationale] = useState('');
+  const [customCoverUrl, setCustomCoverUrl] = useState<string>(batch?.thumbnail_url ?? '');
+  const [coverUploading, setCoverUploading] = useState(false);
   const [c, update] = useState<Course>(() => ({
     title: batch?.title ?? '',
     lessons: [],
@@ -569,12 +572,14 @@ export function CourseStudio({
                       role="status"
                       className={cn(
                         'rounded-locus-sm px-3 py-2 text-xs',
-                        reading.startsWith('Reading')
-                          ? 'bg-[var(--bg-pill-track)] text-[var(--text-secondary)]'
+                        reading.startsWith('Reading') || reading.startsWith('Missing duration')
+                          ? 'border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]'
                           : 'border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
                       )}
                     >
-                      {reading}
+                      {reading.startsWith('Missing duration')
+                        ? 'Some lesson durations will auto-fill once playback starts.'
+                        : reading}
                     </div>
                   )}
                   {metadata.length > 0 && (
@@ -618,20 +623,66 @@ export function CourseStudio({
                   onChange={(e) => attach(e.target.files?.[0] ?? null)}
                 />
               )}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="course-studio-title-input"
-                  className="block text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  Course Title
-                </label>
-                <input
-                  id="course-studio-title-input"
-                  className="h-10 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
-                  value={c.title}
-                  placeholder="Use the first lesson title"
-                  onChange={(e) => patch({ title: e.target.value })}
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="course-studio-title-input"
+                    className="block text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    Course Title
+                  </label>
+                  <input
+                    id="course-studio-title-input"
+                    className="h-10 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    value={c.title}
+                    placeholder="Use the first lesson title"
+                    onChange={(e) => patch({ title: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-[var(--text-secondary)]">
+                    Course Cover (optional)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {customCoverUrl ? (
+                      <div className="relative h-10 w-16 shrink-0 overflow-hidden rounded-locus-xs border border-[var(--border-subtle)] bg-black">
+                        <img src={customCoverUrl} alt="Course cover preview" className="h-full w-full object-cover" />
+                        <button
+                          type="button"
+                          aria-label="Clear custom cover"
+                          onClick={() => setCustomCoverUrl('')}
+                          className="absolute top-0.5 right-0.5 rounded-full bg-black/70 p-0.5 text-white hover:bg-black"
+                        >
+                          <X className="h-2.5 w-2.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : null}
+                    <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-border)] hover:text-[var(--accent-primary)]">
+                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{coverUploading ? 'Optimizing…' : customCoverUrl ? 'Change' : 'Upload Cover'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        data-testid="course-studio-cover-upload"
+                        className="sr-only"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!f) return;
+                          setCoverUploading(true);
+                          try {
+                            const compressed = await compressCourseCoverFile(f);
+                            setCustomCoverUrl(compressed);
+                          } catch {
+                            pushSmartToast('Could not read that image file', 'error');
+                          } finally {
+                            setCoverUploading(false);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1.5">
@@ -1057,6 +1108,11 @@ export function CourseStudio({
                     void run('Saving…', async () => {
                       if (!ws) throw Error('Choose a workspace first.');
                       const batchId = await saveCourse(c, ws, key, batch?.id);
+                      if (customCoverUrl.trim()) {
+                        useBatchStore.getState().setBatchGoalAndObjective(batchId, {
+                          thumbnail_url: customCoverUrl.trim(),
+                        });
+                      }
                       if (!batch && source >= 2)
                         await useBatchStore
                           .getState()
@@ -1069,7 +1125,7 @@ export function CourseStudio({
                           });
                       pushSmartToast('Course saved', 'success');
                       onClose();
-                      await nav({ to: '/batches/$batchId', params: { batchId } });
+                      await nav({ to: '/batches/$batchId/overview', params: { batchId } });
                     })
                   }
                 >

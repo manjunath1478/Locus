@@ -3,7 +3,7 @@ import { offlineDb } from '@/lib/dexie';
 import { useOfflineQuery } from '@/hooks/useOfflineQuery';
 import { recordResult } from '@/lib/local-ai/studyKitGenerator';
 import { BottomSheet } from '@/components/ui/BottomSheet';
-import { useState, useEffect, useRef } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import {
   ReactFlow,
   MarkerType,
@@ -96,28 +96,29 @@ export default function CourseMindMapView({
   const flow = useRef<ReactFlowInstance | null>(null),
     branch = useRef<string>(
       groups.find((g) => g.videoIds.includes(activeVideoId ?? ''))?.id ?? groups[0]?.id ?? '',
-    );
-  const [hover, setHover] = useState('');
+    ),
+    didInitialFitRef = useRef(false);
   const [selected, select] = useState('');
   const [review, setReview] = useState<TreeVideo>();
   const records = useOfflineQuery(
     () => offlineDb.topicMastery.where('batchId').equals(batch.id).toArray(),
     [batch.id],
   );
-  const mastery = new Map(records?.map((r) => [r.videoId, r]));
-  const touch = (v: TreeVideo) =>
-    Math.max(Date.parse(v.updated_at) || 0, mastery.get(v.id)?.lastReviewedAt ?? 0);
-  const byGroup = new Map(groups.map((g) => [g.id, g]));
-  const parents = new Map<string, string[]>();
-  const green = new Set<string>();
-  const nodes: Node[] = [],
-    edges: Edge[] = [];
+  const root = 'course-root';
+  const { baseNodes, baseEdges, parents, green, visible } = useMemo(() => {
+    const mastery = new Map(records?.map((r) => [r.videoId, r]));
+    const touch = (v: TreeVideo) =>
+      Math.max(Date.parse(v.updated_at) || 0, mastery.get(v.id)?.lastReviewedAt ?? 0);
+    const byGroup = new Map(groups.map((g) => [g.id, g]));
+    const parents = new Map<string, string[]>();
+    const green = new Set<string>();
+    const nodes: Node[] = [],
+      edges: Edge[] = [];
   const visible = groups.filter((g) => groupMatches(g, query));
   const minutes = groups.reduce((n, g) => n + g.seconds, 0) / 60,
     done = groups.reduce((n, g) => n + g.done, 0),
     total = groups.reduce((n, g) => n + g.total, 0);
   const pct = Math.round((100 * done) / (total || 1));
-  const root = 'course-root';
   parents.set(root, []);
   if (total && done === total) green.add(root);
   const moduleNames = new Map(groups.map((g) => [g.title, g.id]));
@@ -331,23 +332,37 @@ export default function CourseMindMapView({
       });
     }
   }
-  const target = hover || selected;
-  if (target && nodes.some((n) => n.id === target)) {
-    const path = upstream(target, parents);
+    return { baseNodes: nodes, baseEdges: edges, parents, green, visible };
+  }, [batch.title, groups, expandedModuleIds, balanced, query, records, onPlay]);
+
+  const { nodes, edges } = useMemo(() => {
+    if (!selected || !baseNodes.some((n) => n.id === selected)) {
+      return { nodes: baseNodes, edges: baseEdges };
+    }
+    const path = upstream(selected, parents);
     const color = (id: string) => (green.has(id) ? '#10b981' : '#d97706');
-    for (const n of nodes) {
-      n.style = path.has(n.id)
-        ? { borderColor: color(n.id), boxShadow: '0 0 18px ' + color(n.id) + '42' }
-        : { opacity: 0.35 };
-    }
-    for (const e of edges) {
-      if (path.has(e.source) && path.has(e.target)) {
-        e.style = { ...e.style, stroke: color(e.source), strokeWidth: 3 };
-        if (e.markerEnd) e.markerEnd = { type: MarkerType.ArrowClosed, color: color(e.source) };
-      } else e.style = { ...e.style, opacity: 0.2 };
-    }
-  }
+    return {
+      nodes: baseNodes.map((n) => ({
+        ...n,
+        style: path.has(n.id)
+          ? { borderColor: color(n.id), boxShadow: '0 0 18px ' + color(n.id) + '42' }
+          : { opacity: 0.35 },
+      })),
+      edges: baseEdges.map((e) => {
+        if (path.has(e.source) && path.has(e.target)) {
+          return {
+            ...e,
+            style: { ...e.style, stroke: color(e.source), strokeWidth: 3 },
+            ...(e.markerEnd ? { markerEnd: { type: MarkerType.ArrowClosed, color: color(e.source) } } : {}),
+          };
+        }
+        return { ...e, style: { ...e.style, opacity: 0.2 } };
+      }),
+    };
+  }, [baseNodes, baseEdges, selected, parents, green]);
+
   useEffect(() => {
+    if (!didInitialFitRef.current) return;
     const timer = setTimeout(() => {
       const instance = flow.current;
       if (!instance) return;
@@ -358,14 +373,14 @@ export default function CourseMindMapView({
         );
       void instance.fitView({
         nodes: subset.length ? subset : undefined,
-        duration: 320,
-        padding: 0.16,
-        minZoom: 0.25,
+        duration: 280,
+        padding: 0.18,
+        minZoom: 0.2,
         maxZoom: 1.05,
       });
-    }, 80);
+    }, 90);
     return () => clearTimeout(timer);
-  }, [expandedModuleIds, balanced, query]);
+  }, [expandedModuleIds, balanced]);
   useEffect(() => {
     const unsubs = [
       subscribeLumiBridge('mindmap:fitView', () => {
@@ -419,6 +434,7 @@ export default function CourseMindMapView({
           Collapse All
         </button>
         <button
+          className="hidden sm:inline-flex"
           onClick={() => {
             branch.current = '';
             balance(!balanced);
@@ -431,7 +447,7 @@ export default function CourseMindMapView({
             void flow.current?.fitView({
               duration: 320,
               padding: 0.16,
-              minZoom: 0.65,
+              minZoom: 0.25,
               maxZoom: 1.05,
             })
           }
@@ -455,15 +471,19 @@ export default function CourseMindMapView({
           nodes={nodes}
           edges={edges}
           fitView
-          minZoom={0.65}
-          fitViewOptions={{ padding: 0.16, minZoom: 0.8, maxZoom: 1.05 }}
+          minZoom={0.2}
+          maxZoom={2.5}
+          zoomOnPinch
+          panOnDrag
+          preventScrolling
+          proOptions={{ hideAttribution: true }}
+          fitViewOptions={{ padding: 0.18, minZoom: 0.25, maxZoom: 1.0 }}
           nodesDraggable={false}
           nodesConnectable={false}
           onInit={(v) => {
             flow.current = v;
+            didInitialFitRef.current = true;
           }}
-          onNodeMouseEnter={(_, node) => setHover(node.id)}
-          onNodeMouseLeave={() => setHover('')}
           onPaneClick={() => select('')}
           onNodeClick={(_, node) => {
             select(node.id);

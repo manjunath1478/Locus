@@ -71,15 +71,20 @@ function PomodoroPillLabel() {
 
   return (
     <>
-      <Timer
-        className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
-        aria-hidden="true"
-      />
+      <span className="relative inline-flex shrink-0 items-center justify-center">
+        <Timer
+          className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
+          aria-hidden="true"
+        />
+        {isRunning ? (
+          <span
+            aria-hidden="true"
+            className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent-primary)] sm:hidden"
+          />
+        ) : null}
+      </span>
       <span
-        className={cn(
-          'items-center gap-1 font-mono text-[11px] font-medium tabular-nums sm:inline-flex sm:gap-1.5 sm:text-xs',
-          isRunning ? 'inline-flex' : 'hidden',
-        )}
+        className="hidden items-center gap-1 font-mono text-[11px] font-medium tabular-nums sm:inline-flex sm:gap-1.5 sm:text-xs"
       >
         {isRunning ? (
           <span className="hidden lg:inline font-sans text-[10px] font-semibold text-[var(--text-secondary)]">

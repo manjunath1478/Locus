@@ -620,6 +620,7 @@ interface BatchState {
       description?: string | null;
       difficulty?: CourseDifficulty | null;
       expected_outcomes?: string[] | null;
+      thumbnail_url?: string | null;
     },
   ) => void;
   touchBatchLastAccessed: (batchId: string) => void;
@@ -2847,6 +2848,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
               ...(patch.difficulty !== undefined ? { difficulty: patch.difficulty } : {}),
               ...(patch.expected_outcomes !== undefined
                 ? { expected_outcomes: patch.expected_outcomes }
+                : {}),
+              ...(patch.thumbnail_url !== undefined
+                ? { thumbnail_url: patch.thumbnail_url }
                 : {}),
               updated_at: new Date().toISOString(),
             },
