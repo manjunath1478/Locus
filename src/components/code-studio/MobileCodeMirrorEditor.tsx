@@ -286,7 +286,7 @@ export default function MobileCodeMirrorEditor(props: MonacoCodeEditorProps) {
       }
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--border-subtle)] p-1">
+      <div className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-subtle)] p-1">
         {[
           '▶ Run',
           'Tab',
@@ -304,7 +304,7 @@ export default function MobileCodeMirrorEditor(props: MonacoCodeEditorProps) {
         ].map((key) => (
           <button
             key={key}
-            className="h-9 min-w-9 shrink-0 rounded bg-[var(--bg-elevated)] px-2 font-mono text-xs first:text-[var(--accent-primary)]"
+            className="h-8 min-w-8 shrink-0 rounded bg-[var(--bg-elevated)] px-2 font-mono text-xs first:text-[var(--accent-primary)]"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => tap(key)}
           >

@@ -1880,7 +1880,10 @@ export function BatchCodeStudio({
             {runner}
           </div>
           {mobileTab === 'Output' && (
-            <div className="min-h-0 flex-1 overflow-auto p-3 font-mono">
+            <div
+              data-testid="code-lab-output"
+              className="min-h-0 flex-1 overflow-auto p-3 font-mono"
+            >
               <p className="mb-2 text-[var(--text-muted)]">
                 {runtimeNote || 'Run the active file to see output.'}
               </p>

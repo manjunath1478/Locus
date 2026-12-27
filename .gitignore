@@ -12,3 +12,10 @@ supabase/.temp/
 brain/
 Microsoft/
 render_freellmapi_connecting.txt
+
+# Local Playwright setup & artifacts
+tests/
+playwright.config.ts
+playwright-report/
+test-results/
+blob-report/

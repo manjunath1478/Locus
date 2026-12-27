@@ -342,12 +342,12 @@ export function LessonDock({
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-[var(--bg-surface)] to-transparent md:hidden"
         />
-        <div className="no-scrollbar snap-x snap-mandatory overflow-x-auto px-3 py-2">
+        <div className="px-3 py-2 md:no-scrollbar md:snap-x md:snap-mandatory md:overflow-x-auto">
           <AppleSegmentedControl<string>
             layoutId="lesson-dock-tabs"
             size="sm"
             ariaLabel="Lesson information"
-            className="max-w-none w-max min-w-full flex-nowrap [&>button]:shrink-0 [&>button]:snap-start [&>button]:whitespace-nowrap"
+            className="w-full flex-wrap md:max-w-none md:w-max md:min-w-full md:flex-nowrap [&>button]:shrink-0 [&>button]:snap-start [&>button]:whitespace-nowrap"
             value={effectiveTab}
             onChange={(id) => {
               if (extraTabs?.some((t) => t.id === id)) {

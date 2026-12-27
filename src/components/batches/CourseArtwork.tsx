@@ -72,7 +72,7 @@ export function CourseArtwork({ title, url }: { title: string; url?: string | nu
           key={activeUrl}
           src={activeUrl}
           alt=""
-          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setAttemptIdx((i) => i + 1)}
           className="absolute inset-0 size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"

@@ -63,12 +63,16 @@ function getSupabaseEdgeConfig() {
 async function callYoutubeMetaEdge(body: Record<string, string>): Promise<ResponseData> {
   const { url, anonKey, configured } = getSupabaseEdgeConfig();
   if (configured) {
-    let accessToken = anonKey;
+    let accessToken: string | null = null;
     try {
       const { data } = await supabase.auth.getSession();
-      if (data.session?.access_token) accessToken = data.session.access_token;
+      accessToken = data.session?.access_token ?? null;
     } catch {
-      // fall back to anon key JWT
+      accessToken = null;
+    }
+
+    if (!accessToken) {
+      throw new Error('Metadata fallback active');
     }
 
     let response: Response;
