@@ -79,7 +79,14 @@ export async function speakWithSarvam(
     audio.playbackRate = Math.max(0.85, Math.min(1.4, pace));
     activeAudioEl = audio;
     return await new Promise<boolean>((resolve) => {
-      signal?.addEventListener('abort', () => resolve(false), { once: true });
+      signal?.addEventListener(
+        'abort',
+        () => {
+          stopSarvamAudio();
+          resolve(false);
+        },
+        { once: true },
+      );
       audio.onended = () => resolve(true);
       audio.onerror = () => resolve(false);
       void audio

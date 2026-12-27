@@ -329,9 +329,14 @@ export function parseSseDelta(data: string): SseDelta {
       }>;
     };
     const delta = parsed.choices?.[0]?.delta;
+    // Extract reasoning: prefer reasoning_content, fall back to reasoning only if reasoning_content is empty/whitespace
+    const reasoningContent = extractPartText(delta?.reasoning_content);
+    const reasoning = reasoningContent.trim().length > 0
+      ? reasoningContent
+      : extractPartText(delta?.reasoning);
     return {
       content: extractPartText(delta?.content),
-      reasoning: extractPartText(delta?.reasoning_content ?? delta?.reasoning),
+      reasoning: reasoning,
       model: typeof parsed.model === 'string' ? parsed.model : undefined,
     };
   } catch {

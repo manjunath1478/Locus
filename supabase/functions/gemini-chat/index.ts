@@ -1,18 +1,15 @@
 /**
  * LOCUS — Supabase Edge Function: gemini-chat
- * Server-side Google Gemini 2.5 Flash free-tier study tutor proxy.
- * Reads GEMINI_API_KEY exclusively from Deno.env (zero client-side key exposure).
- *
- * POST {
- *   messages: Array<{ role: 'user' | 'model'; content: string }>,
- *   workspaceContext?: string,
- *   workspaceName?: string
- * }
- * Returns { reply: string, model: string }
+ * Study Tutor proxy:
+ *   1) Priority 1: FreeLLMAPI (multi-provider free failover)
+ *   2) Priority 2: NVIDIA NIM (NVIDIA_API_KEY fallback via shared lane router)
+ *   3) Priority 3: Google Gemini 2.5 Flash (GEMINI_API_KEY last-resort fallback)
  */
 
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
 import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { getFreeLlmConfig, resolveFreeLlmModel } from '../_shared/freellmapi.ts';
+import { lane, requestLane } from '../_shared/lanes.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
 
 declare const Deno: {
@@ -21,7 +18,7 @@ declare const Deno: {
 };
 
 interface ChatMessageInput {
-  role: 'user' | 'model';
+  role: 'user' | 'model' | 'assistant';
   content: string;
 }
 
@@ -29,10 +26,12 @@ interface GeminiChatRequestBody {
   messages?: ChatMessageInput[];
   workspaceContext?: string;
   workspaceName?: string;
+  mode?: string;
 }
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const NVIDIA_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
 
 function buildSystemInstruction(
   workspaceName?: string,
@@ -90,18 +89,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
-  if (!apiKey) {
-    return new Response(
-      JSON.stringify({
-        error:
-          'GEMINI_API_KEY is not configured in Supabase Edge Function secrets. Set it via `supabase secrets set GEMINI_API_KEY=...` or use the one-click ChatGPT / Claude / NotebookLM launchers.',
-        code: 'MISSING_GEMINI_KEY',
-      }),
-      { status: 503, headers: corsHeaders },
-    );
-  }
-
   let body: GeminiChatRequestBody;
   try {
     body = (await req.json()) as GeminiChatRequestBody;
@@ -113,21 +100,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
-  const normalizedContents = rawMessages
+  const validMessages = rawMessages
     .filter(
       (m): m is ChatMessageInput =>
         Boolean(m) &&
-        (m.role === 'user' || m.role === 'model') &&
+        (m.role === 'user' || m.role === 'model' || m.role === 'assistant') &&
         typeof m.content === 'string' &&
         m.content.trim().length > 0,
     )
-    .slice(-16)
-    .map((m) => ({
-      role: m.role,
-      parts: [{ text: m.content.trim().slice(0, 6000) }],
-    }));
+    .slice(-16);
 
-  if (normalizedContents.length === 0) {
+  if (validMessages.length === 0) {
     return new Response(
       JSON.stringify({ error: 'Provide at least one non-empty message.' }),
       { status: 400, headers: corsHeaders },
@@ -138,6 +121,120 @@ Deno.serve(async (req: Request): Promise<Response> => {
     body.workspaceName,
     body.workspaceContext,
   );
+  const openAiMessages = [
+    { role: 'system' as const, content: systemInstruction },
+    ...validMessages.map((m) => ({
+      role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: m.content.trim().slice(0, 6000),
+    })),
+  ];
+
+  // Priority 1: FreeLLMAPI (eliminates single-key free-tier quota limits)
+  const freeLlm = getFreeLlmConfig();
+  if (freeLlm) {
+    const model = resolveFreeLlmModel({ mode: body.mode });
+    try {
+      const upstream = await fetch(`${freeLlm.baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(45_000),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${freeLlm.apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: openAiMessages,
+          temperature: 0.7,
+        }),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json().catch(() => ({}))) as {
+          model?: string;
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const reply = data.choices?.[0]?.message?.content?.trim();
+        if (reply) {
+          return new Response(
+            JSON.stringify({
+              reply,
+              model: data.model || model,
+              provider: 'freellmapi',
+            }),
+            { status: 200, headers: corsHeaders },
+          );
+        }
+      } else {
+        await upstream.body?.cancel();
+      }
+    } catch {
+      // Fall through cleanly to NVIDIA fallback
+    }
+  }
+
+  // Priority 2: NVIDIA NIM fallback (uses existing NVIDIA_API_KEY)
+  const nvidiaKey = Deno.env.get('NVIDIA_API_KEY')?.trim();
+  if (nvidiaKey) {
+    const route = lane({ mode: body.mode }, (key) => Deno.env.get(key));
+    const callNvidia = (modelId: string) =>
+      fetch(NVIDIA_ENDPOINT, {
+        method: 'POST',
+        signal: AbortSignal.timeout(45_000),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${nvidiaKey}`,
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: openAiMessages,
+          temperature: 0.7,
+          max_tokens: route.tokens,
+          ...(modelId.includes('nemotron')
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : {}),
+        }),
+      });
+    try {
+      const { upstream, usedModel } = await requestLane(route.models, callNvidia);
+      if (upstream.ok) {
+        const data = (await upstream.json().catch(() => ({}))) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const reply = data.choices?.[0]?.message?.content?.trim();
+        if (reply) {
+          return new Response(
+            JSON.stringify({
+              reply,
+              model: usedModel,
+              provider: 'nvidia',
+            }),
+            { status: 200, headers: corsHeaders },
+          );
+        }
+      } else {
+        await upstream.body?.cancel();
+      }
+    } catch {
+      // Fall through cleanly to Gemini last-resort fallback
+    }
+  }
+
+  // Priority 3: Gemini 2.5 Flash last-resort fallback
+  const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
+  if (!apiKey) {
+    return new Response(
+      JSON.stringify({
+        error:
+          'Configure FREELLMAPI_BASE_URL + FREELLMAPI_API_KEY, NVIDIA_API_KEY, or GEMINI_API_KEY in Supabase Edge Function secrets.',
+        code: 'MISSING_AI_KEY',
+      }),
+      { status: 503, headers: corsHeaders },
+    );
+  }
+
+  const normalizedContents = validMessages.map((m) => ({
+    role: m.role === 'user' ? 'user' : 'model',
+    parts: [{ text: m.content.trim().slice(0, 6000) }],
+  }));
 
   try {
     const upstream = await fetch(GEMINI_ENDPOINT, {
@@ -162,45 +259,28 @@ Deno.serve(async (req: Request): Promise<Response> => {
     };
 
     if (!upstream.ok) {
-      const upstreamMessage =
-        data.error?.message || `Gemini API returned HTTP ${upstream.status}.`;
       return new Response(
         JSON.stringify({
-          error: upstreamMessage,
-          code: data.error?.status || `HTTP_${upstream.status}`,
+          error: data.error?.message || `Gemini returned HTTP ${upstream.status}.`,
         }),
-        { status: upstream.status >= 400 ? upstream.status : 502, headers: corsHeaders },
+        { status: upstream.status, headers: corsHeaders },
       );
     }
 
     const reply =
       data.candidates?.[0]?.content?.parts
-        ?.map((part) => part.text ?? '')
+        ?.map((p) => p.text ?? '')
         .join('')
-        .trim() || '';
-
-    if (!reply) {
-      return new Response(
-        JSON.stringify({
-          error: 'Gemini returned an empty response. Please rephrase and try again.',
-        }),
-        { status: 502, headers: corsHeaders },
-      );
-    }
+        .trim() ?? '';
 
     return new Response(
-      JSON.stringify({
-        reply,
-        model: GEMINI_MODEL,
-      }),
+      JSON.stringify({ reply, model: GEMINI_MODEL, provider: 'gemini' }),
       { status: 200, headers: corsHeaders },
     );
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Unexpected upstream Gemini error.';
-    return new Response(JSON.stringify({ error: message }), {
-      status: 502,
-      headers: corsHeaders,
-    });
+  } catch {
+    return new Response(
+      JSON.stringify({ error: 'Could not reach Study Tutor AI provider.' }),
+      { status: 502, headers: corsHeaders },
+    );
   }
 });

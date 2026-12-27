@@ -145,6 +145,12 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
   const sendRef = useRef<(text: string, opts?: { fromVoice?: boolean }) => Promise<void>>(
     async () => {},
   );
+  const liveVoiceCallRef = useRef(liveVoiceCall);
+  liveVoiceCallRef.current = liveVoiceCall;
+  const idleVoiceState = useCallback(
+    () => (liveVoiceCallRef.current ? 'listening' : 'ready'),
+    [],
+  );
 
   // Position popover safely beneath TopHud trigger without clipping
   useLayoutEffect(() => {
@@ -272,11 +278,11 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
         cancelExisting: true,
         onEngine: setEngine,
         onEnd: () => {
-          setRuntimeState((prev) => (prev === 'speaking' ? 'ready' : prev));
+          setRuntimeState((prev) => (prev === 'speaking' ? idleVoiceState() : prev));
         },
       });
     },
-    [liveVoiceCall, autoSpeakReplies, voiceLanguage, speechRate, preferredVoiceUri],
+    [liveVoiceCall, autoSpeakReplies, voiceLanguage, speechRate, preferredVoiceUri, idleVoiceState],
   );
 
   const navigateHref = useCallback(
@@ -388,9 +394,9 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
         if (abortRef.current === controller) abortRef.current = null;
         if (failedSteps.length === 0) {
           speakResponse(finalDisplay, finalTts, finalSpoken, Boolean(opts.fromVoice));
-          setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : 'ready'));
+          setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : idleVoiceState()));
         } else {
-          setRuntimeState('ready');
+          setRuntimeState(idleVoiceState());
         }
         return;
       }
@@ -410,7 +416,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
               automationPlan,
             },
           ]);
-          setRuntimeState('ready');
+          setRuntimeState(idleVoiceState());
           if (abortRef.current === controller) abortRef.current = null;
           return;
         }
@@ -421,7 +427,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           ...prev,
           { id: assistantId, role: 'assistant', content: msg, isError: true },
         ]);
-        setRuntimeState('ready');
+        setRuntimeState(idleVoiceState());
         if (abortRef.current === controller) abortRef.current = null;
         return;
       }
@@ -444,6 +450,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
               displayText: sentence,
               langKey: voiceLanguage,
               rate: speechRate,
+              cancelExisting: false,
               onEngine: setEngine,
             });
           });
@@ -499,11 +506,11 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
             true,
           );
           await queue;
-          if (!controller.signal.aborted) setRuntimeState('ready');
+          if (!controller.signal.aborted) setRuntimeState(idleVoiceState());
           return;
         }
         speakResponse(replyText, tier2.ttsText, tier2.spokenFallback, Boolean(opts.fromVoice));
-        setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : 'ready'));
+        setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : idleVoiceState()));
       } catch (err) {
         if (controller.signal.aborted) return;
         cancelVoice(controller);

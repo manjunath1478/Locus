@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
 import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { bytesToBase64, getFreeLlmConfig } from '../_shared/freellmapi.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
 
 declare const Deno: {
@@ -48,15 +49,7 @@ Deno.serve(async (request: Request) => {
     );
   }
 
-  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
-  if (!sarvamKey) {
-    return Response.json(
-      { ok: false, reason: 'SARVAM_KEY_MISSING' },
-      { status: 501, headers: corsHeaders },
-    );
-  }
-
-  let body: { text?: string; lang?: string; pace?: number; speaker?: string };
+  let body: { text?: string; lang?: string; pace?: number; speaker?: string; voice?: string };
   try {
     body = await request.json();
   } catch {
@@ -70,6 +63,56 @@ Deno.serve(async (request: Request) => {
 
   const targetLanguageCode = LANG_MAP[String(body.lang || 'en').toLowerCase()] ?? 'en-IN';
   const pace = Math.max(0.75, Math.min(1.5, Number(body.pace) || 1.05));
+
+  // Priority 1: FreeLLMAPI `/v1/audio/speech` (OpenAI-compatible TTS across free audio providers)
+  const freeLlm = getFreeLlmConfig();
+  if (freeLlm) {
+    try {
+      const upstream = await fetch(`${freeLlm.baseUrl}/audio/speech`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(12_000),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${freeLlm.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: Deno.env.get('FREELLMAPI_TTS_MODEL')?.trim() || 'auto',
+          input: text,
+          voice: body.voice || Deno.env.get('FREELLMAPI_TTS_VOICE')?.trim() || 'alloy',
+          speed: pace,
+          response_format: 'mp3',
+        }),
+      });
+      if (upstream.ok) {
+        const mimeType = upstream.headers.get('content-type')?.split(';')[0] || 'audio/mpeg';
+        const buf = new Uint8Array(await upstream.arrayBuffer());
+        if (buf.byteLength > 0) {
+          return Response.json(
+            {
+              ok: true,
+              audioBase64: bytesToBase64(buf),
+              mimeType,
+              provider: 'freellmapi',
+              targetLanguageCode,
+            },
+            { status: 200, headers: corsHeaders },
+          );
+        }
+      }
+    } catch {
+      // Fall through cleanly to Sarvam fallback if configured
+    }
+  }
+
+  // Priority 2: Sarvam Bulbul fallback
+  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
+  if (!sarvamKey) {
+    return Response.json(
+      { ok: false, reason: 'TTS_PROVIDER_UNAVAILABLE' },
+      { status: 501, headers: corsHeaders },
+    );
+  }
+
   const speaker = body.speaker || 'anushka';
 
   try {
@@ -103,7 +146,7 @@ Deno.serve(async (request: Request) => {
     }
 
     return Response.json(
-      { ok: true, audioBase64, mimeType: 'audio/wav', targetLanguageCode },
+      { ok: true, audioBase64, mimeType: 'audio/wav', provider: 'sarvam', targetLanguageCode },
       { status: 200, headers: corsHeaders },
     );
   } catch {

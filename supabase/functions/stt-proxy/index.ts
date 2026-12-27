@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser } from '../_shared/auth.ts';
 import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { getFreeLlmConfig } from '../_shared/freellmapi.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
 
 declare const Deno: {
@@ -53,14 +54,6 @@ Deno.serve(async (request: Request) => {
     );
   }
 
-  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
-  if (!sarvamKey) {
-    return Response.json(
-      { ok: false, reason: 'SARVAM_KEY_MISSING' },
-      { status: 501, headers: corsHeaders },
-    );
-  }
-
   let incoming: FormData;
   try {
     incoming = await request.formData();
@@ -88,14 +81,61 @@ Deno.serve(async (request: Request) => {
 
   const rawLang = String(incoming.get('language_code') ?? '').trim().toLowerCase();
   const mappedLang = LANG_MAP[rawLang] ?? (/^[a-z]{2}-in$/i.test(rawLang) ? rawLang : 'unknown');
-
-  const upstreamForm = new FormData();
   const filename =
     file instanceof File && file.name
       ? file.name
       : file.type.includes('mp4')
         ? 'speech.mp4'
         : 'speech.webm';
+
+  // Priority 1: FreeLLMAPI `/v1/audio/transcriptions` (Groq Whisper / Cloudflare Whisper failover)
+  const freeLlm = getFreeLlmConfig();
+  if (freeLlm) {
+    try {
+      const freeForm = new FormData();
+      freeForm.append('file', file, filename);
+      freeForm.append('model', Deno.env.get('FREELLMAPI_STT_MODEL')?.trim() || 'whisper-large-v3');
+      if (mappedLang !== 'unknown') {
+        freeForm.append('language', mappedLang.split('-')[0]);
+      }
+      const upstream = await fetch(`${freeLlm.baseUrl}/audio/transcriptions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          Authorization: `Bearer ${freeLlm.apiKey}`,
+        },
+        body: freeForm,
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json().catch(() => ({}))) as { text?: string };
+        const transcript = (data.text ?? '').trim();
+        if (transcript) {
+          return Response.json(
+            {
+              ok: true,
+              transcript,
+              language_code: mappedLang === 'unknown' ? 'en-IN' : mappedLang,
+              provider: 'freellmapi',
+            },
+            { status: 200, headers: corsHeaders },
+          );
+        }
+      }
+    } catch {
+      // Fall through cleanly to Sarvam fallback
+    }
+  }
+
+  // Priority 2: Sarvam Saaras fallback
+  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
+  if (!sarvamKey) {
+    return Response.json(
+      { ok: false, reason: 'STT_PROVIDER_UNAVAILABLE' },
+      { status: 501, headers: corsHeaders },
+    );
+  }
+
+  const upstreamForm = new FormData();
   upstreamForm.append('file', file, filename);
   upstreamForm.append('model', 'saaras:v4');
   upstreamForm.append('mode', 'codemix');
@@ -129,6 +169,7 @@ Deno.serve(async (request: Request) => {
         ok: true,
         transcript: (data.transcript ?? '').trim(),
         language_code: data.language_code ?? (mappedLang === 'unknown' ? 'en-IN' : mappedLang),
+        provider: 'sarvam',
       },
       { status: 200, headers: corsHeaders },
     );

@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { buildCorsHeaders, handleCorsPreflight } from '../_shared/cors.ts';
+import { getFreeLlmConfig, resolveFreeLlmModel } from '../_shared/freellmapi.ts';
 import { lane, requestLane } from '../_shared/lanes.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
 
@@ -50,6 +51,8 @@ Deno.serve(async (request) => {
     voice?: boolean;
     voiceLang?: 'en' | 'hinglish' | 'kanglish' | 'hi' | 'kn';
     action?: string;
+    prompt?: string;
+    size?: string;
     messages?: Message[];
     stream?: boolean;
     temperature?: number;
@@ -60,13 +63,41 @@ Deno.serve(async (request) => {
   } catch {
     return json({ error: 'Invalid JSON request body.' }, 400);
   }
+
+  const freeLlm = getFreeLlmConfig();
+
+  // Optional FreeLLMAPI Image Generation route (`action: 'image'`)
+  if (body.action === 'image') {
+    if (!freeLlm) {
+      return json({ error: 'Image generation requires FREELLMAPI_BASE_URL and FREELLMAPI_API_KEY.' }, 503);
+    }
+    const prompt = String(body.prompt || '').trim();
+    if (!prompt) return json({ error: 'Prompt is required.' }, 400);
+    try {
+      const imgResp = await fetch(`${freeLlm.baseUrl}/images/generations`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${freeLlm.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: Deno.env.get('FREELLMAPI_IMAGE_MODEL')?.trim() || 'auto',
+          prompt,
+          size: body.size || '1024x1024',
+          n: 1,
+        }),
+      });
+      const imgData = await imgResp.json().catch(() => ({}));
+      return json(imgData, imgResp.status, { 'X-AI-Provider': 'freellmapi' });
+    } catch {
+      return json({ error: 'Could not reach FreeLLMAPI image endpoint.' }, 502);
+    }
+  }
+
   if (body.action && body.action !== 'chat') return json({ error: 'Unsupported action.' }, 400);
   if (!Array.isArray(body.messages) || body.messages.length === 0) {
     return json({ error: 'At least one message is required.' }, 400);
   }
-
-  const apiKey = Deno.env.get('NVIDIA_API_KEY')?.trim();
-  if (!apiKey) return json({ error: 'NVIDIA AI is not configured.' }, 503);
 
   const route = lane(body, (key) => Deno.env.get(key));
   const system = body.messages
@@ -85,12 +116,87 @@ Deno.serve(async (request) => {
     ...(system ? [{ role: 'system' as const, content: system }] : []),
     ...body.messages.filter((message) => message.role !== 'system'),
   ];
+  const hasVision = messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'image_url'),
+  );
   const payload = {
     messages,
     temperature: body.temperature ?? 0.7,
     max_tokens: route.tokens,
     stream: body.stream === true,
   };
+
+  // Priority 1: FreeLLMAPI Unified Gateway (87+ free providers with automatic failover)
+  if (freeLlm) {
+    const freeModel = resolveFreeLlmModel({
+      mode: body.mode,
+      voice: body.voice,
+      hasVision,
+    });
+    try {
+      const upstream = await fetch(`${freeLlm.baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(body.voice ? 15_000 : 45_000),
+        headers: {
+          Authorization: `Bearer ${freeLlm.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...payload,
+          model: freeModel,
+        }),
+      });
+      if (upstream.ok) {
+        const usedModel = upstream.headers.get('x-freellmapi-model') || freeModel;
+        if (payload.stream && upstream.body) {
+          return new Response(upstream.body, {
+            status: upstream.status,
+            headers: {
+              ...cors,
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache, no-transform',
+              Connection: 'keep-alive',
+              'X-Accel-Buffering': 'no',
+              'X-AI-Provider': 'freellmapi',
+              'X-AI-Model': usedModel,
+            },
+          });
+        }
+        const data = (await upstream.json()) as {
+          model?: string;
+          choices?: Array<{ message?: { content?: string } }>;
+          usage?: { total_tokens?: number };
+        };
+        return json(
+          {
+            content: data.choices?.[0]?.message?.content ?? '',
+            modelUsed: data.model || usedModel,
+            provider: 'freellmapi',
+            tokensUsed: data.usage?.total_tokens,
+          },
+          200,
+          { 'X-AI-Provider': 'freellmapi' },
+        );
+      }
+      await upstream.body?.cancel();
+    } catch {
+      // Fall through cleanly to secondary provider if configured
+    }
+  }
+
+  // Priority 2: NVIDIA NIM Fallback Lane
+  const apiKey = Deno.env.get('NVIDIA_API_KEY')?.trim();
+  if (!apiKey) {
+    return json(
+      {
+        error: freeLlm
+          ? 'FreeLLMAPI did not respond and no fallback AI key is configured.'
+          : 'AI gateway is not configured. Set FREELLMAPI_BASE_URL + FREELLMAPI_API_KEY (or NVIDIA_API_KEY) in Supabase secrets.',
+      },
+      503,
+    );
+  }
+
   const endpoint = 'https://integrate.api.nvidia.com/v1/chat/completions';
   const call = (modelId: string) =>
     fetch(endpoint, {
@@ -117,7 +223,7 @@ Deno.serve(async (request) => {
           error:
             upstreamBody.error?.message ||
             upstreamBody.message ||
-            `NVIDIA AI returned HTTP ${upstream.status}.`,
+            `AI provider returned HTTP ${upstream.status}.`,
         },
         upstream.status,
       );
@@ -131,6 +237,7 @@ Deno.serve(async (request) => {
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
           'X-Accel-Buffering': 'no',
+          'X-AI-Provider': 'nvidia',
           'X-NVIDIA-Model': usedModel,
         },
       });
@@ -142,9 +249,10 @@ Deno.serve(async (request) => {
     return json({
       content: data.choices?.[0]?.message?.content ?? '',
       modelUsed: usedModel,
+      provider: 'nvidia',
       tokensUsed: data.usage?.total_tokens,
     });
   } catch {
-    return json({ error: 'Could not reach NVIDIA AI.' }, 502);
+    return json({ error: 'Could not reach AI provider.' }, 502);
   }
 });
