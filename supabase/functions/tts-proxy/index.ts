@@ -64,13 +64,50 @@ Deno.serve(async (request: Request) => {
   const targetLanguageCode = LANG_MAP[String(body.lang || 'en').toLowerCase()] ?? 'en-IN';
   const pace = Math.max(0.75, Math.min(1.5, Number(body.pace) || 1.05));
 
-  // Priority 1: FreeLLMAPI `/v1/audio/speech` (OpenAI-compatible TTS across free audio providers)
+  // Priority 1: Sarvam Bulbul (fast ~300ms natural Indian voice)
+  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
+  const speaker = body.speaker || 'anushka';
+  if (sarvamKey) {
+    try {
+      const upstream = await fetch('https://api.sarvam.ai/text-to-speech', {
+        method: 'POST',
+        signal: AbortSignal.timeout(8_000),
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': sarvamKey,
+        },
+        body: JSON.stringify({
+          inputs: [text],
+          target_language_code: targetLanguageCode,
+          speaker,
+          model: 'bulbul:v2',
+          pace,
+          enable_preprocessing: true,
+        }),
+      });
+
+      if (upstream.ok) {
+        const data = (await upstream.json()) as { audios?: string[] };
+        const audioBase64 = data.audios?.[0];
+        if (audioBase64) {
+          return Response.json(
+            { ok: true, audioBase64, mimeType: 'audio/wav', provider: 'sarvam', targetLanguageCode },
+            { status: 200, headers: corsHeaders },
+          );
+        }
+      }
+    } catch {
+      // Fall through cleanly to FreeLLMAPI TTS backup if configured
+    }
+  }
+
+  // Priority 2: FreeLLMAPI `/v1/audio/speech` backup (strict 4s timeout)
   const freeLlm = getFreeLlmConfig();
   if (freeLlm) {
     try {
       const upstream = await fetch(`${freeLlm.baseUrl}/audio/speech`, {
         method: 'POST',
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(4_000),
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${freeLlm.apiKey}`,
@@ -100,59 +137,12 @@ Deno.serve(async (request: Request) => {
         }
       }
     } catch {
-      // Fall through cleanly to Sarvam fallback if configured
+      // Fall through to unavailable response
     }
   }
 
-  // Priority 2: Sarvam Bulbul fallback
-  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
-  if (!sarvamKey) {
-    return Response.json(
-      { ok: false, reason: 'TTS_PROVIDER_UNAVAILABLE' },
-      { status: 501, headers: corsHeaders },
-    );
-  }
-
-  const speaker = body.speaker || 'anushka';
-
-  try {
-    const upstream = await fetch('https://api.sarvam.ai/text-to-speech', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'api-subscription-key': sarvamKey,
-      },
-      body: JSON.stringify({
-        inputs: [text],
-        target_language_code: targetLanguageCode,
-        speaker,
-        model: 'bulbul:v2',
-        pace,
-        enable_preprocessing: true,
-      }),
-    });
-
-    if (!upstream.ok) {
-      return Response.json(
-        { ok: false, reason: `SARVAM_HTTP_${upstream.status}` },
-        { status: upstream.status, headers: corsHeaders },
-      );
-    }
-
-    const data = (await upstream.json()) as { audios?: string[] };
-    const audioBase64 = data.audios?.[0];
-    if (!audioBase64) {
-      return Response.json({ ok: false, reason: 'EMPTY_AUDIO' }, { status: 502, headers: corsHeaders });
-    }
-
-    return Response.json(
-      { ok: true, audioBase64, mimeType: 'audio/wav', provider: 'sarvam', targetLanguageCode },
-      { status: 200, headers: corsHeaders },
-    );
-  } catch {
-    return Response.json(
-      { ok: false, reason: 'SARVAM_UNREACHABLE' },
-      { status: 502, headers: corsHeaders },
-    );
-  }
+  return Response.json(
+    { ok: false, reason: 'TTS_PROVIDER_UNAVAILABLE' },
+    { status: 501, headers: corsHeaders },
+  );
 });

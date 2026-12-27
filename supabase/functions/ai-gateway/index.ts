@@ -126,8 +126,13 @@ Deno.serve(async (request) => {
     stream: body.stream === true,
   };
 
-  // Priority 1: FreeLLMAPI Unified Gateway (87+ free providers with automatic failover)
-  if (freeLlm) {
+  // Route Lumi Voice & Co-Pilot fast lane to NVIDIA NIM first for low-latency streaming
+  // and reliable structured automation actions; keep FreeLLMAPI as Priority 1 for general chat/vision/deep.
+  const nvidiaApiKey = Deno.env.get('NVIDIA_API_KEY')?.trim();
+  const preferFreeLlmFirst = Boolean(freeLlm && !body.voice);
+
+  const tryFreeLlm = async (): Promise<Response | null> => {
+    if (!freeLlm) return null;
     const freeModel = resolveFreeLlmModel({
       mode: body.mode,
       voice: body.voice,
@@ -136,7 +141,7 @@ Deno.serve(async (request) => {
     try {
       const upstream = await fetch(`${freeLlm.baseUrl}/chat/completions`, {
         method: 'POST',
-        signal: AbortSignal.timeout(body.voice ? 15_000 : 45_000),
+        signal: AbortSignal.timeout(body.voice ? 3_000 : 4_500),
         headers: {
           Authorization: `Bearer ${freeLlm.apiKey}`,
           'Content-Type': 'application/json',
@@ -180,22 +185,32 @@ Deno.serve(async (request) => {
       }
       await upstream.body?.cancel();
     } catch {
-      // Fall through cleanly to secondary provider if configured
+      // Fall through cleanly to fallback provider
     }
+    return null;
+  };
+
+  if (preferFreeLlmFirst) {
+    const freeResp = await tryFreeLlm();
+    if (freeResp) return freeResp;
   }
 
-  // Priority 2: NVIDIA NIM Fallback Lane
-  const apiKey = Deno.env.get('NVIDIA_API_KEY')?.trim();
-  if (!apiKey) {
+  // NVIDIA NIM Lane (Priority 1 for voice/fast, Priority 2 fallback for chat/deep/vision)
+  if (!nvidiaApiKey) {
+    if (!preferFreeLlmFirst) {
+      const freeResp = await tryFreeLlm();
+      if (freeResp) return freeResp;
+    }
     return json(
       {
         error: freeLlm
-          ? 'FreeLLMAPI did not respond and no fallback AI key is configured.'
-          : 'AI gateway is not configured. Set FREELLMAPI_BASE_URL + FREELLMAPI_API_KEY (or NVIDIA_API_KEY) in Supabase secrets.',
+          ? 'FreeLLMAPI did not respond in time and no NVIDIA_API_KEY fallback is configured.'
+          : 'AI gateway is not configured. Set NVIDIA_API_KEY or FREELLMAPI_BASE_URL + FREELLMAPI_API_KEY in Supabase secrets.',
       },
       503,
     );
   }
+  const apiKey = nvidiaApiKey;
 
   const endpoint = 'https://integrate.api.nvidia.com/v1/chat/completions';
   const call = (modelId: string) =>

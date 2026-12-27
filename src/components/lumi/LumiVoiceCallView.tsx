@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, PhoneOff, SlidersHorizontal, Volume2 } from 'lucide-react';
-import { MicVAD } from '@ricky0123/vad-web';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import { isBrowserSpeechRecognitionAvailable } from '@/lib/lumi/voiceEngine';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import {
   useLumiPreferencesStore,
@@ -30,15 +30,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     webkitSpeechRecognition?: SpeechRecognitionCtor;
   };
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-}
-
-function peakAmplitude(samples: Float32Array): number {
-  let max = 0;
-  for (let i = 0; i < samples.length; i += 4) {
-    const a = Math.abs(samples[i]);
-    if (a > max) max = a;
-  }
-  return max;
 }
 
 function isLikelySelfEcho(heard: string, activeCaption: string): boolean {
@@ -74,21 +65,14 @@ export function LumiVoiceCallView(props: {
 
   const [micActive, setMicActive] = useState(false);
   const [needsTapToStart, setNeedsTapToStart] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
   const [hearingSpeech, setHearingSpeech] = useState(false);
-  const [modelProgress, setModelProgress] = useState<number | null>(null);
-  const [modelReady, setModelReady] = useState(false);
+  const [livekitNotice, setLivekitNotice] = useState('');
   const [error, setError] = useState('');
   const [muted, setMuted] = useState(false);
   const [captions, setCaptions] = useState(true);
   const [showAudioSettings, setShowAudioSettings] = useState(false);
   const [partial, setPartial] = useState('');
-  const [level, setLevel] = useState(0);
 
-  const vadRef = useRef<MicVAD | null>(null);
-  const workerRef = useRef<Worker | null>(null);
-  const reqIdRef = useRef(0);
-  const pcmFramesRef = useRef<Float32Array[]>([]);
   const recognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
   const srSilenceTimerRef = useRef(0);
   const srRestartTimerRef = useRef(0);
@@ -104,11 +88,10 @@ export function LumiVoiceCallView(props: {
 
   const browserSrSupported = isBrowserSpeechRecognitionAvailable();
   const activeEngine: LumiVoiceSttEngine =
-    browserSrSupported && p.voiceSttEngine !== 'moonshine' ? 'browser' : 'moonshine';
+    p.voiceSttEngine === 'livekit' ? 'livekit' : 'browser';
 
   const shouldListen =
     !muted &&
-    !transcribing &&
     !needsTapToStart &&
     (props.state === 'listening' || props.state === 'speaking');
 
@@ -128,7 +111,6 @@ export function LumiVoiceCallView(props: {
     window.clearTimeout(srRestartTimerRef.current);
     setMicActive(false);
     setHearingSpeech(false);
-    setLevel(0);
 
     if (recognitionRef.current) {
       try {
@@ -141,76 +123,50 @@ export function LumiVoiceCallView(props: {
       }
       recognitionRef.current = null;
     }
-
-    if (vadRef.current) {
-      const vad = vadRef.current;
-      vadRef.current = null;
-      try {
-        vad.pause();
-        void vad.destroy();
-      } catch {
-        // ignore
-      }
-    }
-    pcmFramesRef.current = [];
   }, []);
 
-  // Lazily boot Moonshine Web Worker only when Moonshine Local is explicitly active
+  // Verify LiveKit WebRTC token availability when LiveKit mode is selected;
+  // automatically falls back to Browser Instant if LiveKit secrets aren't configured yet.
   useEffect(() => {
-    if (activeEngine !== 'moonshine') return;
-    if (!workerRef.current) {
-      const worker = new Worker(
-        new URL('../../workers/moonshineStt.worker.ts', import.meta.url),
-        { type: 'module' },
-      );
-      worker.onmessage = (ev: MessageEvent) => {
-        const msg = ev.data as {
-          type?: string;
-          progress?: number;
-          text?: string;
-          message?: string;
-        };
-        if (msg.type === 'progress' && typeof msg.progress === 'number') {
-          setModelProgress(msg.progress);
-        } else if (msg.type === 'ready') {
-          setModelProgress(null);
-          setModelReady(true);
-        } else if (msg.type === 'result') {
-          setTranscribing(false);
-          const cleaned = (msg.text ?? '').trim();
-          if (cleaned) {
-            setPartial(cleaned);
-            latest.current.send(cleaned);
-          } else {
-            latest.current.listen();
-          }
-        } else if (msg.type === 'error') {
-          setTranscribing(false);
-          setModelProgress(null);
-          setError(msg.message || 'Local speech model error.');
-        }
-      };
-      worker.postMessage({ type: 'init' });
-      workerRef.current = worker;
-    }
-  }, [activeEngine]);
-
-  const transcribePcm = useCallback((audio: Float32Array) => {
-    if (audio.length < 4000 || peakAmplitude(audio) <= 0.01) {
+    if (activeEngine !== 'livekit') {
+      setLivekitNotice('');
       return;
     }
-    if (!workerRef.current) return;
-    setError('');
-    setTranscribing(true);
-    setHearingSpeech(false);
-    const id = ++reqIdRef.current;
-    const copy = new Float32Array(audio);
-    workerRef.current.postMessage({ type: 'transcribe', id, audio: copy }, [
-      copy.buffer,
-    ]);
-  }, []);
+    let cancelled = false;
+    void (async () => {
+      if (!isSupabaseConfigured || !supabase) {
+        if (!cancelled) {
+          setLivekitNotice('LiveKit needs Supabase + LIVEKIT_* secrets. Using Browser Instant.');
+          p.setVoiceSttEngine('browser');
+        }
+        return;
+      }
+      try {
+        const { data, error: fnErr } = await supabase.functions.invoke('livekit-token', {
+          body: { room: 'locus-lumi' },
+        });
+        if (cancelled) return;
+        if (fnErr || !data?.ok || !data?.url || !data?.token) {
+          setLivekitNotice(
+            'LiveKit Cloud secrets not set yet — running Browser Instant + Sarvam.',
+          );
+          p.setVoiceSttEngine('browser');
+        } else {
+          setLivekitNotice(`LiveKit room ready (${data.room})`);
+        }
+      } catch {
+        if (!cancelled) {
+          setLivekitNotice('LiveKit unreachable — running Browser Instant + Sarvam.');
+          p.setVoiceSttEngine('browser');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEngine, p]);
 
-  // Manage Browser SpeechRecognition (with auto-restart + self-echo guard) or Silero VAD
+  // Manage Browser SpeechRecognition (instant, zero-WASM, auto-restart + self-echo guard)
   useEffect(() => {
     disposedRef.current = false;
     if (!shouldListen) {
@@ -222,178 +178,113 @@ export function LumiVoiceCallView(props: {
     let permissionDenied = false;
     setError('');
 
-    if (activeEngine === 'browser') {
-      const Ctor = getSpeechRecognitionCtor();
-      if (!Ctor) {
-        setError('Browser speech recognition is unavailable here. Switch to Moonshine Local.');
-        return;
-      }
-
-      const startRecognition = () => {
-        if (cancelled || disposedRef.current || permissionDenied || !shouldListenRef.current) {
-          return;
-        }
-        const sr = new Ctor();
-        sr.lang = 'en-IN';
-        sr.interimResults = true;
-        sr.continuous = true;
-        srTranscriptRef.current = '';
-        recognitionRef.current = sr;
-        setMicActive(true);
-
-        sr.onresult = (event) => {
-          let text = '';
-          for (let i = 0; i < event.results.length; i += 1) {
-            text += event.results[i][0]?.transcript ?? '';
-          }
-          const trimmed = text.trim();
-          if (!trimmed) return;
-
-          // Prevent laptop/phone speaker echo from interrupting Lumi with its own voice
-          if (
-            latest.current.state === 'speaking' &&
-            isLikelySelfEcho(trimmed, latest.current.caption)
-          ) {
-            return;
-          }
-
-          srTranscriptRef.current = trimmed;
-          setPartial(trimmed);
-          setHearingSpeech(true);
-          if (latest.current.state === 'speaking') {
-            latest.current.interrupt();
-          }
-          window.clearTimeout(srSilenceTimerRef.current);
-          srSilenceTimerRef.current = window.setTimeout(() => {
-            const finalText = srTranscriptRef.current.trim();
-            srTranscriptRef.current = '';
-            setHearingSpeech(false);
-            if (finalText) {
-              try {
-                sr.stop();
-              } catch {
-                // ignore
-              }
-              latest.current.send(finalText);
-            }
-          }, pauseMsRef.current);
-        };
-
-        sr.onerror = (ev) => {
-          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-            permissionDenied = true;
-            setError('Microphone permission denied. Allow mic access in your browser.');
-            setNeedsTapToStart(true);
-          } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-            setError(`Speech recognition error: ${ev.error}`);
-          }
-        };
-
-        sr.onend = () => {
-          setHearingSpeech(false);
-          if (recognitionRef.current === sr) {
-            recognitionRef.current = null;
-          }
-          // Chrome automatically ends SpeechRecognition after ~10s of silence — restart cleanly
-          if (!cancelled && !disposedRef.current && !permissionDenied && shouldListenRef.current) {
-            window.clearTimeout(srRestartTimerRef.current);
-            srRestartTimerRef.current = window.setTimeout(() => {
-              startRecognition();
-            }, 180);
-          } else {
-            setMicActive(false);
-          }
-        };
-
-        try {
-          sr.start();
-        } catch {
-          setMicActive(false);
-          setNeedsTapToStart(true);
-        }
-      };
-
-      startRecognition();
-
-      return () => {
-        cancelled = true;
-        releaseAllMicHardware();
-      };
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setError('Speech recognition is not supported in this browser. Try Chrome or Edge.');
+      return;
     }
 
-    // Moonshine + Silero VAD (@ricky0123/vad-web)
-    void (async () => {
-      try {
-        const vad = await MicVAD.new({
-          baseAssetPath: '/vad/',
-          onnxWASMBasePath: '/vad/',
-          redemptionMs: pauseMsRef.current,
-          preSpeechPadMs: 300,
-          minSpeechMs: 250,
-          onSpeechStart: () => {
-            if (cancelled || disposedRef.current) return;
-            setHearingSpeech(true);
-            pcmFramesRef.current = [];
-            if (latest.current.state === 'speaking') {
-              latest.current.interrupt();
-            }
-          },
-          onFrameProcessed: (probs, frame) => {
-            if (cancelled || disposedRef.current) return;
-            const amp = peakAmplitude(frame);
-            setLevel(Math.min(1, Math.max(probs.isSpeech * 0.7, amp * 3.5)));
-            if (probs.isSpeech > 0.35 || pcmFramesRef.current.length > 0) {
-              pcmFramesRef.current.push(new Float32Array(frame));
-              if (pcmFramesRef.current.length > 400) {
-                pcmFramesRef.current.shift();
-              }
-            }
-          },
-          onSpeechEnd: (audio) => {
-            if (cancelled || disposedRef.current) return;
-            setHearingSpeech(false);
-            pcmFramesRef.current = [];
-            transcribePcm(audio);
-          },
-        });
+    const startRecognition = () => {
+      if (cancelled || disposedRef.current || permissionDenied || !shouldListenRef.current) {
+        return;
+      }
+      const sr = new Ctor();
+      sr.lang = 'en-IN';
+      sr.interimResults = true;
+      sr.continuous = true;
+      srTranscriptRef.current = '';
+      recognitionRef.current = sr;
+      setMicActive(true);
 
-        if (cancelled || disposedRef.current) {
-          vad.pause();
-          void vad.destroy();
+      sr.onresult = (event) => {
+        let text = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          text += event.results[i][0]?.transcript ?? '';
+        }
+        const trimmed = text.trim();
+        if (!trimmed) return;
+
+        // Prevent laptop/phone speaker echo from interrupting Lumi with its own voice
+        if (
+          latest.current.state === 'speaking' &&
+          isLikelySelfEcho(trimmed, latest.current.caption)
+        ) {
           return;
         }
-        vadRef.current = vad;
-        vad.start();
-        setMicActive(true);
-      } catch (err) {
-        if (cancelled || disposedRef.current) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/notallowed|permission|denied/i.test(msg)) {
-          setError('Microphone permission denied. Allow mic access and tap Start.');
-          setNeedsTapToStart(true);
-        } else {
-          setError(`Mic / VAD unavailable: ${msg}`);
+
+        srTranscriptRef.current = trimmed;
+        setPartial(trimmed);
+        setHearingSpeech(true);
+        if (latest.current.state === 'speaking') {
+          latest.current.interrupt();
         }
+        window.clearTimeout(srSilenceTimerRef.current);
+        srSilenceTimerRef.current = window.setTimeout(() => {
+          const finalText = srTranscriptRef.current.trim();
+          srTranscriptRef.current = '';
+          setHearingSpeech(false);
+          if (finalText) {
+            try {
+              sr.stop();
+            } catch {
+              // ignore
+            }
+            latest.current.send(finalText);
+          }
+        }, pauseMsRef.current);
+      };
+
+      sr.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          permissionDenied = true;
+          setError('Microphone permission denied. Allow mic access in your browser.');
+          setNeedsTapToStart(true);
+        } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+          setError(`Speech recognition error: ${ev.error}`);
+        }
+      };
+
+      sr.onend = () => {
+        setHearingSpeech(false);
+        if (recognitionRef.current === sr) {
+          recognitionRef.current = null;
+        }
+        // Chrome automatically ends SpeechRecognition after ~10s of silence — restart cleanly
+        if (!cancelled && !disposedRef.current && !permissionDenied && shouldListenRef.current) {
+          window.clearTimeout(srRestartTimerRef.current);
+          srRestartTimerRef.current = window.setTimeout(() => {
+            startRecognition();
+          }, 180);
+        } else {
+          setMicActive(false);
+        }
+      };
+
+      try {
+        sr.start();
+      } catch {
+        setMicActive(false);
+        setNeedsTapToStart(true);
       }
-    })();
+    };
+
+    startRecognition();
 
     return () => {
       cancelled = true;
       releaseAllMicHardware();
     };
-  }, [activeEngine, effectivePauseMs, releaseAllMicHardware, shouldListen, transcribePcm]);
+  }, [effectivePauseMs, releaseAllMicHardware, shouldListen]);
 
   useEffect(() => {
     return () => {
       disposedRef.current = true;
       releaseAllMicHardware();
-      workerRef.current?.terminate();
-      workerRef.current = null;
     };
   }, [releaseAllMicHardware]);
 
   const eventOverride: LumiEventType | undefined =
-    props.state === 'thinking' || props.state === 'acting' || transcribing
+    props.state === 'thinking' || props.state === 'acting'
       ? 'ai_thinking'
       : props.state === 'speaking'
         ? 'ai_speaking'
@@ -401,23 +292,19 @@ export function LumiVoiceCallView(props: {
 
   const statusText = error
     ? error
-    : modelProgress !== null && !modelReady && activeEngine === 'moonshine'
-      ? `Loading local speech model… ${modelProgress}%`
-      : transcribing
-        ? 'Transcribing…'
-        : props.state === 'thinking' || props.state === 'acting'
-          ? 'Thinking…'
-          : props.state === 'speaking'
-            ? 'Speaking · tap orb or speak to interrupt'
-            : muted
-              ? 'Muted'
-              : needsTapToStart
-                ? 'Tap Start Listening to enable mic'
-                : hearingSpeech
-                  ? 'Hearing you…'
-                  : micActive
-                    ? 'Listening…'
-                    : 'Tap orb to listen';
+    : props.state === 'thinking' || props.state === 'acting'
+      ? 'Thinking…'
+      : props.state === 'speaking'
+        ? 'Speaking · tap orb or speak to interrupt'
+        : muted
+          ? 'Muted'
+          : needsTapToStart
+            ? 'Tap Start Listening to enable mic'
+            : hearingSpeech
+              ? 'Hearing you…'
+              : micActive
+                ? 'Listening…'
+                : 'Tap orb to listen';
 
   const handleOrbTap = () => {
     if (props.state === 'speaking') {
@@ -447,11 +334,8 @@ export function LumiVoiceCallView(props: {
           aria-label={props.state === 'speaking' ? 'Interrupt Lumi' : 'Activate Lumi listening'}
           className={cn(
             'rounded-full p-2 transition-transform duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] hover:scale-[1.03] active:scale-95',
-            micActive && hearingSpeech && 'ring-2 ring-[var(--lumi-aura-primary)]',
+            micActive && hearingSpeech && 'scale-105 ring-2 ring-[var(--lumi-aura-primary)]',
           )}
-          style={{
-            transform: `scale(${1 + Math.min(0.14, level * 0.25)})`,
-          }}
         >
           <LumiAvatarStage size="lg" eventOverride={eventOverride} />
         </button>
@@ -464,6 +348,9 @@ export function LumiVoiceCallView(props: {
         >
           {statusText}
         </p>
+        {livekitNotice && (
+          <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">{livekitNotice}</p>
+        )}
       </div>
 
       {needsTapToStart && (
@@ -524,15 +411,15 @@ export function LumiVoiceCallView(props: {
 
           {browserSrSupported && (
             <label className="col-span-2 flex flex-col gap-0.5">
-              <span className="text-[10px] text-[var(--text-muted)]">Speech Engine</span>
+              <span className="text-[10px] text-[var(--text-muted)]">Voice Transport</span>
               <select
-                aria-label="Voice Engine"
+                aria-label="Voice Transport"
                 value={activeEngine}
                 onChange={(e) => p.setVoiceSttEngine(e.target.value as LumiVoiceSttEngine)}
                 className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
               >
-                <option value="browser">Browser Instant (Fastest)</option>
-                <option value="moonshine">Moonshine Local (Offline)</option>
+                <option value="browser">Browser Instant + Sarvam (Default)</option>
+                <option value="livekit">LiveKit WebRTC (Cloud Agent)</option>
               </select>
             </label>
           )}
@@ -568,21 +455,20 @@ export function LumiVoiceCallView(props: {
               : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]',
           )}
         >
-          <Volume2 size={13} />
+          <Volume2 size={14} />
           CC
         </button>
 
         <button
           type="button"
-          onClick={() => setShowAudioSettings((v) => !v)}
-          aria-expanded={showAudioSettings}
+          onClick={() => setShowAudioSettings((s) => !s)}
+          aria-pressed={showAudioSettings}
           aria-label="Voice settings"
-          title="Voice settings"
           className={cn(
             'inline-flex h-9 w-9 items-center justify-center rounded-full border transition active:scale-95',
             showAudioSettings
               ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+              : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]',
           )}
         >
           <SlidersHorizontal size={14} />
@@ -590,13 +476,10 @@ export function LumiVoiceCallView(props: {
 
         <button
           type="button"
-          onClick={() => {
-            releaseAllMicHardware();
-            props.end();
-          }}
-          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-700 active:scale-95"
+          onClick={props.end}
+          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-500 active:scale-95"
         >
-          <PhoneOff size={13} />
+          <PhoneOff size={14} />
           End
         </button>
       </div>

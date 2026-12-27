@@ -129,14 +129,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     })),
   ];
 
-  // Priority 1: FreeLLMAPI (eliminates single-key free-tier quota limits)
+  // Priority 1: FreeLLMAPI (strict 5s fail-fast timeout so sleeping Render never stalls chat)
   const freeLlm = getFreeLlmConfig();
   if (freeLlm) {
     const model = resolveFreeLlmModel({ mode: body.mode });
     try {
       const upstream = await fetch(`${freeLlm.baseUrl}/chat/completions`, {
         method: 'POST',
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(5_000),
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${freeLlm.apiKey}`,

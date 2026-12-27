@@ -1001,17 +1001,40 @@ export function resolveAutoAdvanceTarget<T extends OrderableVideo>(params: {
     currentBatch?.modules,
     params.videosByBatch[params.currentBatchId] ?? [],
   );
-  const { nextVideo } = resolveAdjacentActiveVideos(
-    currentOrdered,
-    params.currentVideoId,
-  );
+  const activeIndex = currentOrdered.findIndex((v) => v.id === params.currentVideoId);
 
-  if (nextVideo) {
+  // 1) Next unfinished, non-skipped lecture AFTER the current lecture
+  let nextUnfinished: T | null = null;
+  if (activeIndex >= 0) {
+    for (let i = activeIndex + 1; i < currentOrdered.length; i += 1) {
+      const candidate = currentOrdered[i]!;
+      if (!candidate.skipped && !candidate.is_completed) {
+        nextUnfinished = candidate;
+        break;
+      }
+    }
+    // 2) If all later lectures are already completed/skipped, pick the first remaining
+    //    unfinished, non-skipped lecture earlier in the course
+    if (!nextUnfinished) {
+      for (let i = 0; i < activeIndex; i += 1) {
+        const candidate = currentOrdered[i]!;
+        if (!candidate.skipped && !candidate.is_completed) {
+          nextUnfinished = candidate;
+          break;
+        }
+      }
+    }
+  } else {
+    nextUnfinished =
+      currentOrdered.find((v) => !v.skipped && !v.is_completed) ?? null;
+  }
+
+  if (nextUnfinished) {
     return {
       kind: 'lecture',
       batchId: params.currentBatchId,
       batchTitle: currentTitle,
-      video: nextVideo,
+      video: nextUnfinished,
     };
   }
 

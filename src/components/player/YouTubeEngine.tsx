@@ -487,40 +487,52 @@ export const YouTubeEngine = memo(function YouTubeEngine({
         return;
       }
 
+      const effectiveWatchedSec =
+        watchedSecRef.current + (initialWatchedSec > 0 ? Math.min(dur * 0.85, initialWatchedSec) : 0);
+
       if (
         !completedSentRef.current &&
         shouldAutoCompleteWithWatchTime({
           currentSec: cur,
           durationSec: dur,
-          watchedSec: watchedSecRef.current,
+          watchedSec: effectiveWatchedSec,
         })
       ) {
         completedSentRef.current = true;
         onSaveProgressRef.current(cur, true, {
           silent: false,
-          watchedSeconds: Math.floor(watchedSecRef.current),
+          watchedSeconds: Math.floor(effectiveWatchedSec),
           durationSec: dur > 0 ? dur : undefined,
         });
       }
 
-      if (s.cleanEmbedMode && shouldInterceptEndScreen(cur, dur)) {
+      if (
+        s.cleanEmbedMode &&
+        !s.endScreenVisible &&
+        shouldInterceptEndScreen(cur, dur) &&
+        dur - cur <= 0.3
+      ) {
         try {
           adapter.pause();
         } catch {
           postYouTubeIframeCommand(iframeRef.current, 'pauseVideo');
         }
         prevTickSecRef.current = null;
+        s.syncTime(dur, dur);
         s.setPlayingState(false);
         s.setEndScreenVisible(true);
-        const earnedComplete = shouldAutoCompleteWithWatchTime({
-          currentSec: dur,
-          durationSec: dur,
-          watchedSec: watchedSecRef.current,
-          ended: true,
-        });
+        const earnedComplete =
+          completedSentRef.current ||
+          shouldAutoCompleteWithWatchTime({
+            currentSec: dur,
+            durationSec: dur,
+            watchedSec: effectiveWatchedSec,
+            ended: true,
+          });
+        if (earnedComplete) completedSentRef.current = true;
         onSaveProgressRef.current(dur, earnedComplete ? true : undefined, {
           silent: false,
-          watchedSeconds: Math.floor(watchedSecRef.current),
+          watchedSeconds: Math.floor(effectiveWatchedSec),
           durationSec: dur > 0 ? dur : undefined,
         });
       }
@@ -740,22 +752,29 @@ export const YouTubeEngine = memo(function YouTubeEngine({
           prevTickSecRef.current = null;
           const adapter = adapterRef.current;
           const s = usePlayerStore.getState();
-          s.setPlayingState(false);
-          s.setBuffering(false);
-          s.setEndScreenVisible(true);
           const dur =
             adapter && Number.isFinite(adapter.duration) && adapter.duration > 0
               ? adapter.duration
               : s.duration;
-          const earnedComplete = shouldAutoCompleteWithWatchTime({
-            currentSec: dur,
-            durationSec: dur,
-            watchedSec: watchedSecRef.current,
-            ended: true,
-          });
+          if (dur > 0) s.syncTime(dur, dur);
+          s.setPlayingState(false);
+          s.setBuffering(false);
+          s.setEndScreenVisible(true);
+          const effectiveWatchedSec =
+            watchedSecRef.current +
+            (initialWatchedSec > 0 ? Math.min(dur * 0.85, initialWatchedSec) : 0);
+          const earnedComplete =
+            completedSentRef.current ||
+            shouldAutoCompleteWithWatchTime({
+              currentSec: dur,
+              durationSec: dur,
+              watchedSec: effectiveWatchedSec,
+              ended: true,
+            });
+          if (earnedComplete) completedSentRef.current = true;
           onSaveProgressRef.current(dur, earnedComplete ? true : undefined, {
             silent: false,
-            watchedSeconds: Math.floor(watchedSecRef.current),
+            watchedSeconds: Math.floor(effectiveWatchedSec),
             durationSec: dur > 0 ? dur : undefined,
           });
         }}

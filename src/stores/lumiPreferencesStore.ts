@@ -237,7 +237,7 @@ export function clampSpeechRate(rate: number): number {
   return Math.max(0.9, Math.min(1.5, Math.round(rate * 100) / 100));
 }
 
-export type LumiVoiceSttEngine = 'moonshine' | 'browser';
+export type LumiVoiceSttEngine = 'browser' | 'livekit';
 
 export const companionModes = ['Co-Pilot', 'Motivate', 'Wellbeing', 'Support'] as const;
 export type CompanionMode = (typeof companionModes)[number];
@@ -258,7 +258,6 @@ export interface LumiPreferencesState {
   autoSpeakReplies: boolean;
   studioVoiceEnabled: boolean;
   voiceSttEngine: LumiVoiceSttEngine;
-  kokoroEnabled: boolean;
   preferredVoiceUri: string;
   preferredVoicesByLang: Partial<Record<LumiVoiceLanguageId, string>>;
 
@@ -272,7 +271,6 @@ export interface LumiPreferencesState {
   setAutoSpeakReplies: (enabled: boolean) => void;
   setStudioVoiceEnabled: (enabled: boolean) => void;
   setVoiceSttEngine: (engine: LumiVoiceSttEngine) => void;
-  setKokoroEnabled: (enabled: boolean) => void;
   setPause: (pause: number) => void;
   setPreferredVoiceUri: (uri: string) => void;
   setPreferredVoiceForLang: (lang: LumiVoiceLanguageId, uri: string) => void;
@@ -282,7 +280,7 @@ export interface LumiPreferencesState {
 const DEFAULT_PREFS = {
   glow: 1,
   engine: 'Auto' as const,
-  pause: 1500,
+  pause: 700,
   defaultMode: 'Co-Pilot' as const,
   nudges: true,
   privateVent: true,
@@ -295,8 +293,7 @@ const DEFAULT_PREFS = {
   speechRate: 1.05,
   autoSpeakReplies: false,
   studioVoiceEnabled: true,
-  voiceSttEngine: 'moonshine' as LumiVoiceSttEngine,
-  kokoroEnabled: false,
+  voiceSttEngine: 'browser' as LumiVoiceSttEngine,
   preferredVoiceUri: '',
   preferredVoicesByLang: {} as Partial<Record<LumiVoiceLanguageId, string>>,
 };
@@ -318,7 +315,6 @@ export const useLumiPreferencesStore = create<LumiPreferencesState>()(
       setAutoSpeakReplies: (autoSpeakReplies) => set({ autoSpeakReplies }),
       setStudioVoiceEnabled: (studioVoiceEnabled) => set({ studioVoiceEnabled }),
       setVoiceSttEngine: (voiceSttEngine) => set({ voiceSttEngine }),
-      setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setPause: (pause) => set({ pause }),
       setPreferredVoiceUri: (preferredVoiceUri) => set({ preferredVoiceUri }),
       setPreferredVoiceForLang: (lang, uri) =>

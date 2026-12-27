@@ -55,110 +55,6 @@ export function sentences(push: (s: string) => void) {
 }
 
 let audioController = new AbortController();
-let kokoroWorker: Worker | null = null;
-let kokoroReqId = 0;
-let kokoroAudioCtx: AudioContext | null = null;
-let kokoroSource: AudioBufferSourceNode | null = null;
-
-function stopKokoroAudio() {
-  try {
-    kokoroSource?.stop();
-  } catch {
-    // ignore already stopped
-  }
-  kokoroSource = null;
-}
-
-async function speakWithKokoro(
-  text: string,
-  rate: number,
-  signal: AbortSignal,
-  onEngine?: (name: string) => void,
-): Promise<boolean> {
-  if (typeof Worker === 'undefined' || signal.aborted) return false;
-  try {
-    if (!kokoroWorker) {
-      kokoroWorker = new Worker(
-        new URL('../../workers/kokoroTts.worker.ts', import.meta.url),
-        { type: 'module' },
-      );
-    }
-    const id = ++kokoroReqId;
-    const worker = kokoroWorker;
-    const payload = await new Promise<{ audio: Float32Array; sampling_rate: number }>(
-      (resolve, reject) => {
-        const onMsg = (ev: MessageEvent) => {
-          const d = ev.data as {
-            type?: string;
-            id?: number;
-            audio?: Float32Array;
-            sampling_rate?: number;
-            message?: string;
-          };
-          if (d.type === 'audio' && d.id === id && d.audio) {
-            cleanup();
-            resolve({ audio: d.audio, sampling_rate: d.sampling_rate || 24000 });
-          } else if (d.type === 'error' && d.id === id) {
-            cleanup();
-            reject(new Error(d.message || 'Kokoro error'));
-          }
-        };
-        const onAbort = () => {
-          cleanup();
-          reject(new Error('aborted'));
-        };
-        const cleanup = () => {
-          worker.removeEventListener('message', onMsg);
-          signal.removeEventListener('abort', onAbort);
-        };
-        worker.addEventListener('message', onMsg);
-        signal.addEventListener('abort', onAbort, { once: true });
-        worker.postMessage({ type: 'speak', id, text, voice: 'af_heart' });
-      },
-    );
-    if (signal.aborted) return false;
-    const Ctx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!kokoroAudioCtx) kokoroAudioCtx = new Ctx();
-    if (kokoroAudioCtx.state === 'suspended') await kokoroAudioCtx.resume();
-    const buffer = kokoroAudioCtx.createBuffer(
-      1,
-      payload.audio.length,
-      payload.sampling_rate,
-    );
-    buffer.copyToChannel(new Float32Array(payload.audio), 0);
-    const src = kokoroAudioCtx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.value = Math.max(0.9, Math.min(1.5, rate));
-    src.connect(kokoroAudioCtx.destination);
-    kokoroSource = src;
-    onEngine?.('Kokoro AI');
-    await new Promise<void>((resolve) => {
-      const finish = () => {
-        if (kokoroSource === src) kokoroSource = null;
-        resolve();
-      };
-      src.onended = finish;
-      signal.addEventListener(
-        'abort',
-        () => {
-          try {
-            src.stop();
-          } catch {
-            // ignore
-          }
-          finish();
-        },
-        { once: true },
-      );
-      src.start();
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function cancelVoice(controller?: AbortController | null) {
   controller?.abort();
@@ -166,7 +62,6 @@ export function cancelVoice(controller?: AbortController | null) {
   audioController = new AbortController();
   stopSarvamAudio();
   stopPiperAudio();
-  stopKokoroAudio();
   if (typeof window !== 'undefined') {
     window.speechSynthesis?.cancel();
   }
@@ -335,14 +230,7 @@ export async function speakCascade(
     onEnd?.();
     return 'none' as const;
   };
-  if (prefs.kokoroEnabled && langKey === 'en') {
-    const ok = await speakWithKokoro(cleanDisplay, rate, signal, options.onEngine);
-    if (signal.aborted) return 'none';
-    if (ok) {
-      onEnd?.();
-      return 'piper';
-    }
-  }
+
   if (engine === 'Auto' || engine === 'Sarvam') {
     const ok = await speakWithSarvam(cleanPhonetic || cleanDisplay, langKey, rate, signal, () =>
       options.onEngine?.('Sarvam'),

@@ -1162,7 +1162,7 @@ export function PlaygroundPage({
         </button>
       )}
 
-      {/* Top-Left Sleek Model Selector Dropdown (Claude/ChatGPT style) — hidden in embedded sidebars where composer already has it */}
+      {/* Top-Left Sleek Model Selector Dropdown (Claude/ChatGPT style) — hidden on mobile & embedded sidebars where composer already has it */}
       {!embeddedVideoTutor && !embeddedPdfTutor && (
         <AppleDropdown<StudioLaneId>
           size="sm"
@@ -1171,7 +1171,7 @@ export function PlaygroundPage({
           ariaLabel="Select AI model"
           value={selectedLane}
           onChange={(next) => setSelectedLane(next)}
-          className="max-w-[180px] rounded-full border-transparent bg-transparent hover:bg-[var(--bg-pill-track)]"
+          className="hidden max-w-[180px] rounded-full border-transparent bg-transparent hover:bg-[var(--bg-pill-track)] sm:inline-flex"
           triggerLabel={(() => {
             const cur =
               STUDIO_LANE_OPTIONS.find((o) => o.id === selectedLane) ??

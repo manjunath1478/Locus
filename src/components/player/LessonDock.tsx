@@ -356,7 +356,7 @@ export function LessonDock({
             layoutId="lesson-dock-tabs"
             size="sm"
             ariaLabel="Lesson information"
-            className="w-max min-w-full flex-nowrap [&>button]:shrink-0 [&>button]:snap-start [&>button]:whitespace-nowrap"
+            className="max-w-none w-max min-w-full flex-nowrap [&>button]:shrink-0 [&>button]:snap-start [&>button]:whitespace-nowrap"
             value={effectiveTab}
             onChange={(id) => {
               if (extraTabs?.some((t) => t.id === id)) {

@@ -88,7 +88,49 @@ Deno.serve(async (request: Request) => {
         ? 'speech.mp4'
         : 'speech.webm';
 
-  // Priority 1: FreeLLMAPI `/v1/audio/transcriptions` (Groq Whisper / Cloudflare Whisper failover)
+  // Priority 1: Sarvam Saaras (fast Indian English/Hinglish/Kanglish codemix STT)
+  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
+  if (sarvamKey) {
+    const upstreamForm = new FormData();
+    upstreamForm.append('file', file, filename);
+    upstreamForm.append('model', 'saaras:v4');
+    upstreamForm.append('mode', 'codemix');
+    if (mappedLang !== 'unknown') {
+      upstreamForm.append('language_code', mappedLang);
+    }
+
+    try {
+      const upstream = await fetch('https://api.sarvam.ai/speech-to-text', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10_000),
+        headers: {
+          'api-subscription-key': sarvamKey,
+        },
+        body: upstreamForm,
+      });
+
+      if (upstream.ok) {
+        const data = (await upstream.json()) as {
+          transcript?: string;
+          language_code?: string;
+        };
+
+        return Response.json(
+          {
+            ok: true,
+            transcript: (data.transcript ?? '').trim(),
+            language_code: data.language_code ?? (mappedLang === 'unknown' ? 'en-IN' : mappedLang),
+            provider: 'sarvam',
+          },
+          { status: 200, headers: corsHeaders },
+        );
+      }
+    } catch {
+      // Fall through cleanly to FreeLLMAPI Whisper backup
+    }
+  }
+
+  // Priority 2: FreeLLMAPI `/v1/audio/transcriptions` backup (strict 6s timeout)
   const freeLlm = getFreeLlmConfig();
   if (freeLlm) {
     try {
@@ -100,7 +142,7 @@ Deno.serve(async (request: Request) => {
       }
       const upstream = await fetch(`${freeLlm.baseUrl}/audio/transcriptions`, {
         method: 'POST',
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(6_000),
         headers: {
           Authorization: `Bearer ${freeLlm.apiKey}`,
         },
@@ -122,61 +164,12 @@ Deno.serve(async (request: Request) => {
         }
       }
     } catch {
-      // Fall through cleanly to Sarvam fallback
+      // Fall through to unavailable response
     }
   }
 
-  // Priority 2: Sarvam Saaras fallback
-  const sarvamKey = Deno.env.get('SARVAM_API_KEY')?.trim();
-  if (!sarvamKey) {
-    return Response.json(
-      { ok: false, reason: 'STT_PROVIDER_UNAVAILABLE' },
-      { status: 501, headers: corsHeaders },
-    );
-  }
-
-  const upstreamForm = new FormData();
-  upstreamForm.append('file', file, filename);
-  upstreamForm.append('model', 'saaras:v4');
-  upstreamForm.append('mode', 'codemix');
-  if (mappedLang !== 'unknown') {
-    upstreamForm.append('language_code', mappedLang);
-  }
-
-  try {
-    const upstream = await fetch('https://api.sarvam.ai/speech-to-text', {
-      method: 'POST',
-      headers: {
-        'api-subscription-key': sarvamKey,
-      },
-      body: upstreamForm,
-    });
-
-    if (!upstream.ok) {
-      return Response.json(
-        { ok: false, reason: `SARVAM_HTTP_${upstream.status}` },
-        { status: upstream.status, headers: corsHeaders },
-      );
-    }
-
-    const data = (await upstream.json()) as {
-      transcript?: string;
-      language_code?: string;
-    };
-
-    return Response.json(
-      {
-        ok: true,
-        transcript: (data.transcript ?? '').trim(),
-        language_code: data.language_code ?? (mappedLang === 'unknown' ? 'en-IN' : mappedLang),
-        provider: 'sarvam',
-      },
-      { status: 200, headers: corsHeaders },
-    );
-  } catch {
-    return Response.json(
-      { ok: false, reason: 'SARVAM_UNREACHABLE' },
-      { status: 502, headers: corsHeaders },
-    );
-  }
+  return Response.json(
+    { ok: false, reason: 'STT_PROVIDER_UNAVAILABLE' },
+    { status: 501, headers: corsHeaders },
+  );
 });
