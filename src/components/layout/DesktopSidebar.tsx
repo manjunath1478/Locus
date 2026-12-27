@@ -355,9 +355,9 @@ export function DesktopSidebar({
 
     const navLinkClass = (active: boolean) =>
       cn(
-        'group flex min-h-[34px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[13px] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]',
+        'group flex min-h-[34px] w-full items-center justify-between gap-2 rounded-xl border border-transparent px-2.5 py-1.5 text-[13px] outline-none transition-[background-color,color,transform] duration-150 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40',
         active
-          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-primary)] border border-[var(--accent-border)]/60 shadow-[0_0_16px_color-mix(in_srgb,var(--accent-primary)_18%,transparent)]'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-primary)] border-[var(--accent-border)]/50 shadow-[0_2px_10px_color-mix(in_srgb,var(--accent-primary)_14%,transparent)]'
           : 'font-normal text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] active:scale-[0.98]',
       );
 
@@ -376,7 +376,10 @@ export function DesktopSidebar({
           search={toolSearch as never}
           aria-current={active ? 'page' : undefined}
           data-destination={params.to}
-          onClick={closeIfOverlay}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            closeIfOverlay();
+          }}
           onMouseEnter={() => {
             if (params.to === '/code-studio') prewarmMonaco();
             if (params.to === '/library') void import('@/pages/Library').catch(() => {});
@@ -450,7 +453,10 @@ export function DesktopSidebar({
                   <Link
                     to="/batches/$batchId"
                     params={{ batchId: batch.id }}
-                    onClick={closeIfOverlay}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      closeIfOverlay();
+                    }}
                     aria-current={isActive ? 'page' : undefined}
                     className={navLinkClass(isActive)}
                   >

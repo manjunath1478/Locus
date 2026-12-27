@@ -114,7 +114,7 @@ import {
 import type { VideoScreenshotRecord } from '@/lib/dexie';
 import { cn } from '@/lib/utils';
 import { buildLectureShareUrl } from '@/lib/playerReliability';
-import { formatDurationLabel, formatTimestamp } from '@/lib/youtube';
+import { cleanYouTubeTitle, formatDurationLabel, formatTimestamp } from '@/lib/youtube';
 import { useStudySidePanelBridge } from '@/features/study-mode/StudySidePanelContext';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useBatchStore } from '@/stores/useBatchStore';
@@ -1504,7 +1504,7 @@ export default function BatchPlayerPage({
                           item.skipped && 'line-through',
                         )}
                       >
-                        {item.title}
+                        {cleanYouTubeTitle(item.title)}
                       </span>
                       <div className="mt-1 flex items-center gap-2 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
                         <span>{formatDurationLabel(item.duration_sec, '—')}</span>
@@ -1838,15 +1838,32 @@ export default function BatchPlayerPage({
               <span className="sr-only sm:not-sr-only">Back</span>
             </Link>
           )}
-          <span className="hidden min-w-20 flex-1 truncate sm:block" title={batch.title}>
-            <strong>{batch.title}</strong>
+          <span className="hidden min-w-20 flex-1 truncate sm:block" title={cleanYouTubeTitle(batch.title)}>
+            <strong>{cleanYouTubeTitle(batch.title)}</strong>
             {currentGroup && <span className="text-[var(--text-muted)]"> / {currentGroup.title}</span>}
           </span>
-          <span className="min-w-0 flex-1 truncate text-xs font-semibold sm:hidden" title={activeVideo.title}>
-            {activeVideo.title}
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold sm:hidden" title={cleanYouTubeTitle(activeVideo.title)}>
+            {cleanYouTubeTitle(activeVideo.title)}
           </span>
           <TimeLeft duration={activeVideo.duration_sec} start={segment?.id === activeVideo.id ? segment.start : 0} />
-          <strong className="px-2 font-mono tabular-nums">{completedCount} / {activeCount}</strong>
+          <div
+            data-testid="course-progress-pill"
+            title={`${completedCount} of ${activeCount} lectures completed (${courseProgressPct}%)`}
+            className="inline-flex h-7 shrink-0 items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/90 px-2.5 text-[11px] font-medium text-[var(--text-secondary)]"
+          >
+            <span className="relative h-1.5 w-10 overflow-hidden rounded-full bg-[var(--border-subtle)] sm:w-14">
+              <span
+                className="block h-full rounded-full bg-gradient-to-r from-[var(--accent-primary)] via-indigo-400 to-sky-400 transition-[width] duration-500 ease-out"
+                style={{ width: `${Math.max(0, Math.min(100, courseProgressPct))}%` }}
+              />
+            </span>
+            <strong className="font-mono text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
+              {completedCount}/{activeCount}
+            </strong>
+            <span className="hidden font-mono text-[10px] tabular-nums text-[var(--accent-primary)] sm:inline">
+              {courseProgressPct}%
+            </span>
+          </div>
           <button
             type="button"
             aria-pressed={activeTab === 'code'}
@@ -1875,10 +1892,10 @@ export default function BatchPlayerPage({
             <span className="sr-only sm:not-sr-only">Mind Map</span>
           </Link>
         </div>
-        <div className="h-0.5 bg-[var(--border-subtle)]">
+        <div className="h-[3px] w-full overflow-hidden bg-[var(--border-subtle)]/60">
           <div
-            className="h-full bg-[var(--accent-primary)] shadow-[0_0_8px_var(--accent-primary)] transition-[width] duration-500 ease-out"
-            style={{ width: `${courseProgressPct}%` }}
+            className="h-full rounded-r-full bg-gradient-to-r from-[var(--accent-primary)] via-indigo-400 to-sky-400 shadow-[0_0_10px_color-mix(in_srgb,var(--accent-primary)_65%,transparent)] transition-[width] duration-500 ease-out"
+            style={{ width: `${Math.max(0, Math.min(100, courseProgressPct))}%` }}
           />
         </div>
       </header>
@@ -1948,18 +1965,24 @@ export default function BatchPlayerPage({
         </div>
       ) : null}
 
-      {/* MAIN SPLIT BODY (3-Region Locked Architecture) */}
+      {/* MAIN SPLIT BODY (3-Region Locked Architecture; Theater mode enables smooth full-stage scrolling) */}
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
         {/* REGION 2: Left Study Stage */}
         <section
           aria-label="Lecture player stage"
-          className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden"
+          className={cn(
+            'flex flex-1 min-w-0 min-h-0 flex-col',
+            isTheater ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
+          )}
         >
-          {/* SUB-REGION 2A: Reserved Fixed Video Player Box (Never scrolls away, never shrinks on scroll) */}
+          {/* SUB-REGION 2A: Reserved Fixed Video Player Box (Cinema-framed in Theater mode) */}
           <div
             data-testid="batchplayer-locked-video-box"
             data-player-ancestor="true"
-            className="lesson-cinema shrink-0 bg-black relative z-20 border-b border-[var(--border-subtle)]"
+            className={cn(
+              'lesson-cinema shrink-0 bg-black relative z-20 border-b border-[var(--border-subtle)] transition-[max-height] duration-300 ease-out',
+              isTheater && 'mx-auto w-full max-w-[1440px]',
+            )}
           >
             <div data-zen="player" data-player-ancestor="true" className="w-full shrink-0">
               {activeVideo.source_type === 'youtube' && !activeVideo.youtube_id ? (
@@ -2021,7 +2044,12 @@ export default function BatchPlayerPage({
           {/* SUB-REGION 2B: Independently Scrollable Study Details Underneath Video */}
           <div
             data-testid="batchplayer-scrollable-details"
-            className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 pb-28 md:pb-6 sm:px-5 sm:py-4 space-y-3"
+            className={cn(
+              'px-3 py-3 pb-28 md:pb-8 sm:px-5 sm:py-4 space-y-3',
+              isTheater
+                ? 'mx-auto w-full max-w-[1160px] shrink-0'
+                : 'flex-1 min-h-0 overflow-y-auto overscroll-contain',
+            )}
           >
             <LessonActions
               key={'actions-' + activeVideo.id}

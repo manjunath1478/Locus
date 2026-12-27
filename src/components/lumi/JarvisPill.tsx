@@ -96,10 +96,18 @@ export function JarvisPill() {
             onChange={(e) => write(e.target.value)}
           />
           <VoiceDictationButton auto onText={(v) => void submit(v)} />
-          <button type="submit" className="rounded-full px-2 font-semibold outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]">
+          <button
+            type="submit"
+            className="inline-flex min-h-[32px] min-w-[44px] items-center justify-center rounded-full bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-primary)] outline-none transition hover:brightness-105 active:scale-95 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+          >
             Go
           </button>
-          <button type="button" aria-label="Dismiss" onClick={() => setOpen(false)} className="outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]">
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setOpen(false)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base leading-none text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)] active:scale-95 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+          >
             ×
           </button>
         </>

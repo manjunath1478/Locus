@@ -499,13 +499,13 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
-    // Heading (#, ##, ###)
-    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    // Heading (# through ######, normalized to levels 1-3)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       blocks.push({
         id: makeNoteBlockId('h'),
         type: 'heading',
-        level: headingMatch[1]!.length as 1 | 2 | 3,
+        level: Math.min(3, headingMatch[1]!.length) as 1 | 2 | 3,
         text: headingMatch[2]!.trim(),
       });
       i += 1;
@@ -589,7 +589,7 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
       const cur = lines[i]!.trim();
       if (
         !cur ||
-        cur.startsWith('#') ||
+        /^(#{1,6})\s+(.+)$/.test(cur) ||
         cur.startsWith('>') ||
         cur.startsWith('```') ||
         cur.startsWith('$$') ||
@@ -608,6 +608,14 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
         type: 'paragraph',
         text: paraLines.join('\n'),
       });
+    } else {
+      // Defensive termination guarantee: consume any unrecognized line so the outer loop can never stall
+      blocks.push({
+        id: makeNoteBlockId('p'),
+        type: 'paragraph',
+        text: trimmed,
+      });
+      i += 1;
     }
   }
 

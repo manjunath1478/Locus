@@ -163,7 +163,7 @@ export function AIStudioSidebar({
           <button
             type="button"
             aria-label="New project"
-            className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+            className="inline-flex min-h-[28px] items-center rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
             onClick={onNewProject}
           >
             + New

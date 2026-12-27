@@ -133,10 +133,36 @@ export function splitChainedCommands(input: string): string[] {
   return tokens;
 }
 
+const FUZZY_ROUTE_TARGETS: ReadonlyArray<{ label: string; route: string }> = [
+  { label: 'dashboard home', route: '/' },
+  { label: 'batchify courses playlists', route: '/batches' },
+  { label: 'tasks todo assignments', route: '/tasks' },
+  { label: 'planner calendar schedule timetable', route: '/planner' },
+  { label: 'habits streaks rituals', route: '/habits' },
+  { label: 'focus timer pomodoro zen', route: '/focus' },
+  { label: 'study mode lock in', route: '/study-mode' },
+  { label: 'sticky walls stickies', route: '/sticky-walls' },
+  { label: 'library notes pdfs', route: '/library' },
+  { label: 'revision queue spaced repetition', route: '/revision' },
+  { label: 'code studio compiler ide', route: '/code-studio' },
+  { label: 'ai studio tutor playground', route: '/ai-studio' },
+  { label: 'analytics stats progress', route: '/analytics' },
+  { label: 'music cassette soundscape', route: '/music' },
+  { label: 'flashcards', route: '/tools?tool=flashcards' },
+  { label: 'mind maps', route: '/tools?tool=mindmaps' },
+  { label: 'whiteboard', route: '/tools?tool=whiteboard' },
+  { label: 'settings preferences', route: '/settings' },
+];
+
 function matchRouteTarget(text: string): string | null {
   const clean = text.trim().replace(/^the\s+/i, '');
   for (const [pattern, route] of ROUTE_SYNONYMS) {
     if (pattern.test(clean)) return route;
+  }
+  // Typo-tolerant self-correction fallback (e.g. "batchfy", "librry", "focuss", "ai studo")
+  if (clean.length >= 3) {
+    const fuzzy = findBestEntityMatch(clean, FUZZY_ROUTE_TARGETS, (item) => item.label, 0.66);
+    if (fuzzy) return fuzzy.item.route;
   }
   return null;
 }
@@ -194,8 +220,50 @@ function localizedReply(
 }
 
 function parseSingleClause(clause: string): PlannedLumiAction[] | null {
-  const q = clause.trim().replace(/[.?!]+$/, '');
-  if (!q) return null;
+  const rawQ = clause.trim().replace(/[.?!]+$/, '');
+  if (!rawQ) return null;
+  // Auto-correct common speech/typing verb typos before command matching
+  const q = rawQ
+    .replace(/^(?:opn|opne|opem|oepn)\b/i, 'open')
+    .replace(/^(?:strt|statr|satrt)\b/i, 'start')
+    .replace(/^(?:creat|cretae|craeate|bild|biuld)\b/i, 'create')
+    .replace(/^(?:paus|puse|stpo)\b/i, 'pause')
+    .replace(/\bcours\b/i, 'course')
+    .replace(/\bbatchfy\b/i, 'batchify')
+    .replace(/\blibrry\b/i, 'library')
+    .replace(/\bfocuss?\b/i, 'focus');
+
+  // 0. Direct AI Course Creation automation (connects Lumi directly to Unified Create Course Studio)
+  const createCourseMatch =
+    /^(?:create|build|make|generate|new|start)\s+(?:a\s+|an\s+)?(?:ai\s+)?(?:course|batch|curriculum|roadmap)(?:\s+(?:on|for|about)\s+(.+))?$/i.exec(
+      q,
+    );
+  if (createCourseMatch) {
+    const courseTopic = (createCourseMatch[1] ?? '').trim();
+    if (typeof window !== 'undefined') {
+      if (courseTopic) {
+        try {
+          window.sessionStorage.setItem('locus_pending_course_topic', courseTopic);
+        } catch {
+          // ignore storage restrictions
+        }
+      }
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent('locus-open-course-studio', { detail: { topic: courseTopic } }),
+        );
+      }, 220);
+    }
+    return [
+      {
+        actionId: 'nav.goto',
+        params: { route: '/batches' },
+        label: courseTopic
+          ? `Open Create Course Studio for "${courseTopic}"`
+          : 'Open Create Course Studio',
+      },
+    ];
+  }
 
   // 1. Focus / Timer intents MUST run BEFORE Batchify / course matching
   //    so "start 2 hours focus timer" never gets treated as a course lookup.

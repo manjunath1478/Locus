@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react';
+import { Mic, MicOff, PhoneOff, SlidersHorizontal, Volume2 } from 'lucide-react';
 import { MicVAD } from '@ricky0123/vad-web';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import { isBrowserSpeechRecognitionAvailable } from '@/lib/lumi/voiceEngine';
@@ -66,6 +66,7 @@ export function LumiVoiceCallView(props: {
   const [ptt, setPtt] = useState(false);
   const [held, setHeld] = useState(false);
   const [captions, setCaptions] = useState(true);
+  const [showAudioSettings, setShowAudioSettings] = useState(false);
   const [partial, setPartial] = useState('');
   const [level, setLevel] = useState(0);
 
@@ -77,12 +78,15 @@ export function LumiVoiceCallView(props: {
   const srSilenceTimerRef = useRef(0);
   const srTranscriptRef = useRef('');
   const disposedRef = useRef(false);
-  const pauseMsRef = useRef(p.pause || 1500);
-  pauseMsRef.current = p.pause || 1500;
+  // Snappy 700ms default silence cutoff (eliminates sluggish 1.5s response delay)
+  const effectivePauseMs = Math.min(p.pause || 700, 1200);
+  const pauseMsRef = useRef(effectivePauseMs);
+  pauseMsRef.current = effectivePauseMs;
 
   const browserSrSupported = isBrowserSpeechRecognitionAvailable();
+  // Prefer instant zero-latency Browser SpeechRecognition when supported unless Moonshine is explicitly forced
   const activeEngine: LumiVoiceSttEngine =
-    p.voiceSttEngine === 'browser' && browserSrSupported ? 'browser' : 'moonshine';
+    browserSrSupported && p.voiceSttEngine !== 'moonshine' ? 'browser' : 'moonshine';
 
   const shouldListen =
     !muted &&
@@ -329,31 +333,6 @@ export function LumiVoiceCallView(props: {
     };
   }, [releaseAllMicHardware]);
 
-  const handleManualSend = () => {
-    if (activeEngine === 'browser') {
-      const txt = (srTranscriptRef.current || partial).trim();
-      if (txt) {
-        srTranscriptRef.current = '';
-        setPartial('');
-        releaseAllMicHardware();
-        latest.current.send(txt);
-      }
-      return;
-    }
-
-    const frames = pcmFramesRef.current;
-    if (!frames.length) return;
-    const total = frames.reduce((acc, f) => acc + f.length, 0);
-    const merged = new Float32Array(total);
-    let offset = 0;
-    for (const f of frames) {
-      merged.set(f, offset);
-      offset += f.length;
-    }
-    pcmFramesRef.current = [];
-    transcribePcm(merged);
-  };
-
   const eventOverride: LumiEventType | undefined =
     props.state === 'thinking' || props.state === 'acting' || transcribing
       ? 'ai_thinking'
@@ -440,91 +419,79 @@ export function LumiVoiceCallView(props: {
         </div>
       )}
 
-      {/* English-Only Voice Controls */}
-      <div className="grid w-full grid-cols-2 gap-1.5 text-left text-[11px]">
-        <label className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-[var(--text-muted)]">Voice Engine</span>
-          <select
-            aria-label="Voice Engine"
-            value={activeEngine}
-            onChange={(e) => p.setVoiceSttEngine(e.target.value as LumiVoiceSttEngine)}
-            className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
-          >
-            <option value="moonshine">Moonshine Local (Free)</option>
-            {browserSrSupported && <option value="browser">Browser Instant</option>}
-          </select>
-        </label>
+      {/* Collapsible Audio Settings (tucked cleanly out of the way by default) */}
+      {showAudioSettings && (
+        <div className="grid w-full grid-cols-2 gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/70 p-2 text-left text-[11px]">
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-[var(--text-muted)]">Voice Engine</span>
+            <select
+              aria-label="Voice Engine"
+              value={activeEngine}
+              onChange={(e) => p.setVoiceSttEngine(e.target.value as LumiVoiceSttEngine)}
+              className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
+            >
+              {browserSrSupported && <option value="browser">Browser Instant (Fastest)</option>}
+              <option value="moonshine">Moonshine Local (Offline)</option>
+            </select>
+          </label>
 
-        <label className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-[var(--text-muted)]">Pause</span>
-          <select
-            aria-label="Pause duration"
-            value={p.pause}
-            onChange={(e) => p.setPause(Number(e.target.value))}
-            className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
-          >
-            <option value={1000}>1.0s</option>
-            <option value={1500}>1.5s</option>
-            <option value={2000}>2.0s</option>
-          </select>
-        </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-[var(--text-muted)]">Response Delay</span>
+            <select
+              aria-label="Pause duration"
+              value={effectivePauseMs}
+              onChange={(e) => p.setPause(Number(e.target.value))}
+              className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
+            >
+              <option value={600}>0.6s (Snappy)</option>
+              <option value={800}>0.8s (Balanced)</option>
+              <option value={1200}>1.2s (Relaxed)</option>
+            </select>
+          </label>
 
-        <label className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-[var(--text-muted)]">Speed</span>
-          <select
-            aria-label="Speech speed"
-            value={p.speechRate}
-            onChange={(e) => p.setSpeechRate(Number(e.target.value))}
-            className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
-          >
-            <option value={1}>1.0x</option>
-            <option value={1.1}>1.1x</option>
-            <option value={1.25}>1.25x</option>
-            <option value={1.5}>1.5x</option>
-          </select>
-        </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-[var(--text-muted)]">Speed</span>
+            <select
+              aria-label="Speech speed"
+              value={p.speechRate}
+              onChange={(e) => p.setSpeechRate(Number(e.target.value))}
+              className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] text-[var(--text-primary)]"
+            >
+              <option value={1}>1.0x</option>
+              <option value={1.1}>1.1x</option>
+              <option value={1.25}>1.25x</option>
+              <option value={1.5}>1.5x</option>
+            </select>
+          </label>
 
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] text-[var(--text-muted)]">Speaker</span>
-          <button
-            type="button"
-            aria-pressed={p.kokoroEnabled}
-            onClick={() => p.setKokoroEnabled(!p.kokoroEnabled)}
-            className={cn(
-              'h-7 rounded-locus-xs border px-2 text-[11px] font-medium transition',
-              p.kokoroEnabled
-                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]',
-            )}
-          >
-            {p.kokoroEnabled ? 'Kokoro AI (On)' : 'Kokoro AI (Off)'}
-          </button>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-[var(--text-muted)]">Mode</span>
+            <button
+              type="button"
+              onClick={() => setPtt((v) => !v)}
+              className="h-7 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] font-medium text-[var(--text-primary)]"
+            >
+              {ptt ? 'Push-to-talk' : 'Hands-free'}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Action Buttons */}
-      <div className="flex w-full flex-wrap items-center justify-center gap-1.5 pt-1">
+      {/* Clean Minimal Call Dock (Siri / Gemini Live Style — zero confusing clutter) */}
+      <div className="flex w-full items-center justify-center gap-2 pt-1">
         <button
           type="button"
           onClick={() => setMuted((m) => !m)}
           aria-pressed={muted}
           className={cn(
-            'inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs font-medium transition',
+            'inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition active:scale-95',
             muted
               ? 'border-rose-500/40 bg-rose-500/15 text-rose-500'
               : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-primary)]',
           )}
         >
-          {muted ? <MicOff size={13} /> : <Mic size={13} />}
+          {muted ? <MicOff size={14} /> : <Mic size={14} />}
           {muted ? 'Unmute' : 'Mute'}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setPtt((v) => !v)}
-          className="inline-flex h-8 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-        >
-          {ptt ? 'Push-to-talk' : 'Hands-free'}
         </button>
 
         {ptt && (
@@ -533,7 +500,7 @@ export function LumiVoiceCallView(props: {
             onPointerDown={() => setHeld(true)}
             onPointerUp={() => setHeld(false)}
             onPointerLeave={() => setHeld(false)}
-            className="inline-flex h-8 items-center rounded-full bg-[var(--accent-primary)] px-3 text-xs font-semibold text-white"
+            className="inline-flex h-9 items-center rounded-full bg-[var(--accent-primary)] px-3.5 text-xs font-semibold text-white active:scale-95"
           >
             Hold to Speak
           </button>
@@ -543,20 +510,32 @@ export function LumiVoiceCallView(props: {
           type="button"
           onClick={() => setCaptions((c) => !c)}
           aria-pressed={captions}
-          className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-xs font-medium text-[var(--text-secondary)]"
+          aria-label={captions ? 'Hide captions' : 'Show captions'}
+          className={cn(
+            'inline-flex h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium transition active:scale-95',
+            captions
+              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]',
+          )}
         >
-          <Volume2 size={12} />
-          {captions ? 'CC On' : 'CC Off'}
+          <Volume2 size={13} />
+          CC
         </button>
 
         <button
           type="button"
-          onClick={handleManualSend}
-          disabled={transcribing}
-          className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-primary)] disabled:opacity-40"
+          onClick={() => setShowAudioSettings((v) => !v)}
+          aria-expanded={showAudioSettings}
+          aria-label="Voice settings"
+          title="Voice settings"
+          className={cn(
+            'inline-flex h-9 w-9 items-center justify-center rounded-full border transition active:scale-95',
+            showAudioSettings
+              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+          )}
         >
-          <Send size={12} />
-          Send
+          <SlidersHorizontal size={14} />
         </button>
 
         <button

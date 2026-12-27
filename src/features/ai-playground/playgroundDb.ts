@@ -270,21 +270,34 @@ export async function forkThreadAtMessage(params: {
   return { thread: forkedThread, messages: forkedMessages };
 }
 
+let extendedThreadColsUnsupported = false;
+
 async function pushThreadToSupabase(thread: PlaygroundThread): Promise<void> {
   if (!isSupabaseConfigured || thread.userId.startsWith('local')) return;
+  const basePayload = {
+    id: thread.id,
+    user_id: thread.userId,
+    workspace: thread.workspace,
+    title: thread.title,
+    pinned: thread.pinned,
+    created_at: thread.createdAt,
+    updated_at: thread.updatedAt,
+  };
   try {
-    await supabase.from('ai_playground_threads').upsert({
-      id: thread.id,
-      user_id: thread.userId,
-      workspace: thread.workspace,
-      title: thread.title,
-      pinned: thread.pinned,
+    if (extendedThreadColsUnsupported) {
+      await supabase.from('ai_playground_threads').upsert(basePayload);
+      return;
+    }
+    const { error } = await supabase.from('ai_playground_threads').upsert({
+      ...basePayload,
       project_id: thread.projectId ?? null,
       excluded_sources: thread.excluded ?? [],
       system_prompt: thread.systemPrompt || null,
-      created_at: thread.createdAt,
-      updated_at: thread.updatedAt,
     });
+    if (error && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message))) {
+      extendedThreadColsUnsupported = true;
+      await supabase.from('ai_playground_threads').upsert(basePayload);
+    }
   } catch {
     // Non-blocking sync failure (offline / migration pending)
   }

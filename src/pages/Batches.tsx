@@ -1,6 +1,6 @@
 import {CoursePace} from '@/components/batches/CoursePace';
 import {CourseArtwork} from '@/components/batches/CourseArtwork';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
   AlertTriangle,
@@ -91,6 +91,29 @@ export default function BatchesPage() {
   const [showOtherWorkspaces, setShowOtherWorkspaces] = useState(false);
   const [aiImportOpen, setAiImportOpen] = useState(false);
   const [curriculumBatchId, setCurriculumBatchId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const openFromLumi = (e: Event) => {
+      const detail = (e as CustomEvent<{ topic?: string }>).detail;
+      if (detail?.topic) {
+        try {
+          sessionStorage.setItem('locus_pending_course_topic', detail.topic);
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      setCurriculumBatchId('new');
+    };
+    window.addEventListener('locus-open-course-studio', openFromLumi);
+    try {
+      if (sessionStorage.getItem('locus_pending_course_topic')) {
+        setCurriculumBatchId('new');
+      }
+    } catch {
+      // ignore
+    }
+    return () => window.removeEventListener('locus-open-course-studio', openFromLumi);
+  }, []);
 
   // Import YouTube modal state
   const [importOpen, setImportOpen] = useState(false);
@@ -564,7 +587,7 @@ export default function BatchesPage() {
                   data-testid={`batch-filter-${pill.id}`}
                   onClick={() => setStatusFilter(pill.id)}
                   className={cn(
-                    'h-full rounded-locus-xs px-3 text-xs font-medium whitespace-nowrap transition-colors',
+                    'min-h-[30px] h-full rounded-locus-xs px-3 text-xs font-medium whitespace-nowrap transition-colors',
                     active
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
@@ -617,22 +640,12 @@ export default function BatchesPage() {
 
           <button
             type="button"
-            onClick={() => setAiImportOpen(true)}
-            data-testid="open-ai-import-toolbar-btn"
-            className="hidden sm:inline-flex h-9 shrink-0 items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-primary)] whitespace-nowrap transition hover:border-[var(--accent-border)] active:scale-[0.98]"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-            <span>AI Import</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setCurriculumBatchId('new')}
             data-testid="course-studio"
-            className="locus-accent-btn inline-flex h-10 sm:h-9 shrink-0 items-center gap-1.5 rounded-locus-sm px-4 text-xs font-semibold whitespace-nowrap transition active:scale-[0.98]"
+            className="locus-accent-btn inline-flex h-10 sm:h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap shadow-sm transition hover:brightness-105 active:scale-[0.97]"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New Course</span>
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Create Course</span>
           </button>
         </div>
       </header>

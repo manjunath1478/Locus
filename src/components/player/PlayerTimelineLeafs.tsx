@@ -557,7 +557,7 @@ export const PlayerResumePill = memo(function PlayerResumePill({
           e.stopPropagation();
           onResume(currentSec);
         }}
-        className="rounded-full bg-white/20 px-2.5 py-0.5 font-semibold text-white transition hover:bg-white/30 active:scale-95"
+        className="inline-flex min-h-[30px] items-center rounded-full bg-white/20 px-3 py-1 font-semibold text-white transition hover:bg-white/30 active:scale-95"
       >
         Resume
       </button>
@@ -567,7 +567,7 @@ export const PlayerResumePill = memo(function PlayerResumePill({
           e.stopPropagation();
           onRestart();
         }}
-        className="rounded-full px-2 py-0.5 text-white/80 transition hover:bg-white/15 hover:text-white active:scale-95"
+        className="inline-flex min-h-[30px] items-center rounded-full px-3 py-1 text-white/85 transition hover:bg-white/15 hover:text-white active:scale-95"
       >
         From Start
       </button>

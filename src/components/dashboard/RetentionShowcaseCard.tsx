@@ -295,7 +295,7 @@ export function RetentionShowcaseCard() {
           type="button"
           onClick={() => setBadgesOpen((v) => !v)}
           aria-expanded={badgesOpen}
-          className="flex w-full items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          className="flex min-h-[34px] w-full items-center justify-between rounded-locus-sm py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
         >
           <span className="inline-flex items-center gap-1.5">
             <Award className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />

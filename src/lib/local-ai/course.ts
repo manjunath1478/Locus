@@ -1,5 +1,6 @@
 import { offlineDb as db } from '@/lib/dexie';
 import {
+  cleanYouTubeTitle,
   isPersonalizedYouTubeMixId,
   parseYouTubeInput,
 } from '@/lib/youtube';
@@ -64,7 +65,7 @@ export const tags: LectureTag[] = ['core', 'exam-high-yield', 'code-lab', 'optio
 export function lesson(title: string, durationSec = 1500): Lesson {
   return {
     id: crypto.randomUUID(),
-    title,
+    title: cleanYouTubeTitle(title) || title.trim(),
     durationSec,
     start: 0,
     phase: 'Foundations',

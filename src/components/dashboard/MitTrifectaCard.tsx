@@ -200,7 +200,7 @@ export function MitTrifectaCard() {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-                Today&apos;s Top 3 (MIT Trifecta)
+                Today&apos;s Top 3
               </h2>
               {completedCount === 3 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 [[data-mode=extra-dark]_&]:text-emerald-300">
@@ -210,7 +210,7 @@ export function MitTrifectaCard() {
               )}
             </div>
             <p className="text-xs text-[var(--text-muted)]">
-              Finish your 3 Must-Win priorities today for the Trifecta Ring bonus.
+              Focus on your 3 key priorities for today.
             </p>
           </div>
         </div>
@@ -307,7 +307,7 @@ export function MitTrifectaCard() {
               type="text"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder={`Add Must-Win #${pinnedTasks.length + 1}...`}
+              placeholder={`Add priority #${pinnedTasks.length + 1}...`}
               className="min-h-[34px] flex-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
             <button

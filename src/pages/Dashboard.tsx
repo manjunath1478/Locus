@@ -1,4 +1,4 @@
-import { SyncBadge } from '@/components/power/PowerLayer';
+
 import {
   AppleCard,
   AppleCompletionRing,
@@ -56,7 +56,7 @@ import {
   type PomodoroModeId,
 } from '@/lib/musicUtils';
 import { cn } from '@/lib/utils';
-import { formatTimestamp } from '@/lib/youtube';
+import { cleanYouTubeTitle, formatTimestamp } from '@/lib/youtube';
 import { useBatchStore } from '@/stores/useBatchStore';
 import { useCommandStore } from '@/stores/useCommandStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
@@ -433,7 +433,7 @@ export default function DashboardPage() {
     <div className="workspace-page today-page space-y-3 overflow-x-hidden pb-28 md:pb-8">
       <header className="flex items-center justify-between gap-2">
         <h1 className="min-w-0 truncate text-sm font-semibold">
-          <SyncBadge/> {dateLabel} ·{' '}
+          {dateLabel} ·{' '}
           <span className="text-[var(--accent-primary)]">
             {activeWorkspace?.name ?? 'All Workspaces'}
           </span>
@@ -552,8 +552,8 @@ export default function DashboardPage() {
                 </div>
                 <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
                   {continueHeroVideo
-                    ? `Resume ${continueHeroVideo.title}`
-                    : continueHeroEntry.title}
+                    ? `Resume ${cleanYouTubeTitle(continueHeroVideo.title)}`
+                    : cleanYouTubeTitle(continueHeroEntry.title)}
                 </div>
                 <div className="truncate text-xs text-[var(--text-muted)]">
                   {continueHeroEntry.subtitle}

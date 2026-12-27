@@ -59,8 +59,8 @@ export function ExternalAIDock({ buildClipboardPayload }: ExternalAIDockProps) {
       className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5"
     >
       <div className="flex items-center justify-between gap-1.5">
-        <span className="font-mono text-[10px] font-medium tracking-wider text-[var(--text-muted)] uppercase">
-          Open External
+        <span className="font-mono text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+          AI Tool Hubs
         </span>
         <button
           type="button"
@@ -69,19 +69,19 @@ export function ExternalAIDock({ buildClipboardPayload }: ExternalAIDockProps) {
           data-testid="external-dock-autocopy-toggle"
           onClick={() => setAutoCopyOnOpen((v) => !v)}
           className={cn(
-            'inline-flex min-h-[22px] items-center gap-1 rounded-locus-xs px-1.5 text-[10px] font-medium whitespace-nowrap transition',
+            'inline-flex min-h-[28px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap transition',
             autoCopyOnOpen
-              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+              ? 'border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]',
           )}
           title="Auto-copy attached context + draft prompt before opening external AI"
         >
-          <ClipboardCopy className="h-2.5 w-2.5" aria-hidden="true" />
-          <span>Copy ctx</span>
+          <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+          <span>Auto-copy</span>
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-1">
+      <div className="grid grid-cols-2 gap-1.5">
         {EXTERNAL_DOCK_TARGETS.map((target) => {
           const isRecent = recentLaunchedId === target.id;
           return (
@@ -93,7 +93,7 @@ export function ExternalAIDock({ buildClipboardPayload }: ExternalAIDockProps) {
               data-testid={`external-dock-${target.id}`}
               onClick={() => void launchExternal(target)}
               className={cn(
-                'inline-flex min-h-[26px] items-center gap-1 rounded-locus-sm border px-2 text-[11px] font-medium whitespace-nowrap transition',
+                'inline-flex min-h-[32px] items-center justify-between gap-1.5 rounded-locus-sm border px-2.5 text-[11px] font-medium whitespace-nowrap transition',
                 isRecent
                   ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-600 [[data-mode=extra-dark]_&]:text-emerald-400'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]',

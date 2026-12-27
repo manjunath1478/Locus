@@ -16,6 +16,7 @@ import { useOfflineQuery } from '@/hooks/useOfflineQuery';
 import { formatMinutes } from '@/lib/batchifyEngine';
 import { offlineDb } from '@/lib/dexie';
 import { courseGroups, matches, type Group, type TreeVideo } from '@/lib/roadmapViews';
+import { cleanYouTubeTitle } from '@/lib/youtube';
 import { cn } from '@/lib/utils';
 import { useBatchStore } from '@/stores/useBatchStore';
 import type { Batch, BatchVideo } from '@/types/database';
@@ -156,7 +157,7 @@ function RichEpisodeRow({
             v.skipped && 'line-through',
           )}
         >
-          {v.title}
+          {cleanYouTubeTitle(v.title)}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
           <span>{formatMinutes(v.duration_sec / 60)}</span>
@@ -320,11 +321,14 @@ export function CourseModuleTree({
   }, [active?.id]);
 
   const activeIndex = rows.findIndex((r) => r.v?.id === activeVideoId);
+  const lastRevealedVideoIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (mode === 'full' || activeIndex < 0 || filtering) return;
+    if (lastRevealedVideoIdRef.current === (activeVideoId ?? null)) return;
+    lastRevealedVideoIdRef.current = activeVideoId ?? null;
     const id = requestAnimationFrame(() => reveal(activeIndex));
     return () => cancelAnimationFrame(id);
-  }, [mode, activeVideoId, activeIndex, filtering, height]);
+  }, [mode, activeVideoId, activeIndex, filtering]);
 
   useEffect(() => {
     if (mode === 'full') return;
@@ -617,7 +621,7 @@ export function CourseModuleTree({
           {rows.slice(first, last).map((row, i) => {
             const index = first + i;
             const start = offsets[index];
-            const key = row.v?.id ?? row.g.id;
+            const key = row.v ? `v:${row.g.id}:${row.v.id}` : `g:${row.g.id}`;
             const { g, v, heading } = rows[index];
             const expanded = filtering ? !hidden.has(g.id) : open.has(g.id);
 
@@ -626,7 +630,7 @@ export function CourseModuleTree({
                 key={key}
                 data-index={index}
                 className={
-                  'absolute top-0 left-0 w-full ' + (v ? 'branch-child' : 'branch-parent')
+                  'absolute top-0 left-0 w-full overflow-hidden ' + (v ? 'branch-child' : 'branch-parent')
                 }
                 data-last={v && rows[index + 1]?.g.id !== g.id}
                 style={{
@@ -635,7 +639,7 @@ export function CourseModuleTree({
                 }}
               >
                 {!v ? (
-                  <div className="flex items-center gap-1">
+                  <div className="flex h-full items-center gap-1">
                     <button
                       type="button"
                       data-line={index}
@@ -719,7 +723,7 @@ export function CourseModuleTree({
                             'block truncate ' + (v.skipped ? 'line-through opacity-60' : '')
                           }
                         >
-                          {v.title}
+                          {cleanYouTubeTitle(v.title)}
                         </span>
                         <span className="study-caption flex items-center gap-1 overflow-hidden whitespace-nowrap">
                           <Play size={10} />

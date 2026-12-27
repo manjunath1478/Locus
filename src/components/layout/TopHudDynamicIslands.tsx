@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from '@tanstack/react-router';
 import {
   CloudRain,
@@ -185,7 +186,8 @@ function PomodoroDynamicIslandCard({ onClose }: { onClose: () => void }) {
     }
   };
 
-  return (
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+  const cardNode = (
     <motion.div
       data-testid="pomodoro-dynamic-island-card"
       role="dialog"
@@ -195,7 +197,12 @@ function PomodoroDynamicIslandCard({ onClose }: { onClose: () => void }) {
       exit={{ opacity: 0, scale: 0.96, y: -4, pointerEvents: 'none' }}
       transition={ISLAND_PANEL_TRANSITION}
       style={{ transformOrigin: 'top center' }}
-      className="locus-overlay-safe fixed top-[54px] right-3 left-3 z-50 mx-auto max-w-[330px] rounded-locus-lg p-4 md:absolute md:top-[calc(100%+10px)] md:right-auto md:left-0 md:mx-0 md:w-[320px]"
+      className={cn(
+        'locus-overlay-safe rounded-locus-lg p-4',
+        isMobileViewport
+          ? 'fixed top-[98px] left-1/2 z-[9999] w-[min(340px,calc(100vw-24px))] -translate-x-1/2 shadow-2xl'
+          : 'absolute top-[calc(100%+10px)] left-0 z-50 w-[320px]',
+      )}
     >
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
         <div className="flex items-center gap-2">
@@ -340,6 +347,10 @@ function PomodoroDynamicIslandCard({ onClose }: { onClose: () => void }) {
       ) : null}
     </motion.div>
   );
+
+  return isMobileViewport && typeof document !== 'undefined'
+    ? createPortal(cardNode, document.body)
+    : cardNode;
 }
 
 /**
@@ -610,7 +621,8 @@ function MusicDynamicIslandCard({ onClose }: { onClose: () => void }) {
     }
   };
 
-  return (
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+  const cardNode = (
     <motion.div
       data-testid="music-dynamic-island-card"
       role="dialog"
@@ -620,7 +632,12 @@ function MusicDynamicIslandCard({ onClose }: { onClose: () => void }) {
       exit={{ opacity: 0, scale: 0.96, y: -4, pointerEvents: 'none' }}
       transition={ISLAND_PANEL_TRANSITION}
       style={{ transformOrigin: 'top center' }}
-      className="locus-overlay-safe fixed top-[54px] right-3 left-3 z-50 mx-auto max-w-[348px] rounded-locus-lg p-4 md:absolute md:top-[calc(100%+10px)] md:right-0 md:left-auto md:mx-0 md:w-[344px]"
+      className={cn(
+        'locus-overlay-safe rounded-locus-lg p-4',
+        isMobileViewport
+          ? 'fixed top-[98px] left-1/2 z-[9999] w-[min(348px,calc(100vw-24px))] -translate-x-1/2 shadow-2xl'
+          : 'absolute top-[calc(100%+10px)] right-0 z-50 w-[344px]',
+      )}
     >
       {/* Top Bar: Side A (Music) / Side B (Ambient Mixer) Flip Switch */}
       <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -938,6 +955,10 @@ function MusicDynamicIslandCard({ onClose }: { onClose: () => void }) {
       </div>
     </motion.div>
   );
+
+  return isMobileViewport && typeof document !== 'undefined'
+    ? createPortal(cardNode, document.body)
+    : cardNode;
 }
 
 /**
@@ -1103,8 +1124,12 @@ export function TopHudDynamicIslands() {
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target) return;
-      // Ignore clicks inside the docked 200x200 YouTube IFrame container
-      if (target.closest('[data-testid="global-yt-iframe-host"]')) {
+      // Ignore clicks inside the docked YouTube IFrame host or portaled Dynamic Island cards
+      if (
+        target.closest('[data-testid="global-yt-iframe-host"]') ||
+        target.closest('[data-testid="pomodoro-dynamic-island-card"]') ||
+        target.closest('[data-testid="music-dynamic-island-card"]')
+      ) {
         return;
       }
       if (containerRef.current && !containerRef.current.contains(target)) {

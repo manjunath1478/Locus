@@ -129,6 +129,20 @@ export function extractVideoIdFromMixOrUrl(rawInput: string): string | null {
 }
 
 /**
+ * Strips YouTube hashtag clutter (#motivation, #shorts, etc.) and trailing
+ * separators so course and lecture titles stay clean across LOCUS.
+ */
+export function cleanYouTubeTitle(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const stripped = raw
+    .replace(/(?:^|\s)#[\p{L}\p{N}_-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/[\s|·—–/-]+$/g, '')
+    .trim();
+  return stripped || raw.replace(/#/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Parses YouTube Data API v3 ISO-8601 durations (e.g. "PT1H23M45S", "PT12M5S", "PT48S")
  * into whole seconds.
  */

@@ -85,11 +85,26 @@ function ZenBar({ code, exit }: { code: boolean; exit: () => void }) {
       ? vs.filter((v) => v.is_completed).length / vs.length
       : 1 - focus / (initial || 1)
     : fraction;
+  const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  const pct = Math.round(clampedRatio * 100);
   return (
-    <div className="zen-bar">
-      <i style={{ transform: 'scaleX(' + Math.max(0, Math.min(1, ratio)) + ')' }} />
+    <div className="zen-bar" data-testid="zen-floating-dock">
+      <i style={{ transform: 'scaleX(' + clampedRatio + ')' }} />
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
+        <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)] shadow-[0_0_8px_var(--accent-primary)]" />
+        <span>{pct}%</span>
+      </span>
       <AmbientPill />
-      <button onClick={exit}>Exit Zen</button>
+      <button
+        type="button"
+        onClick={exit}
+        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 px-3 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-border)] hover:text-[var(--accent-primary)] active:scale-95"
+      >
+        <span>Exit Zen</span>
+        <kbd className="hidden rounded bg-black/15 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline dark:bg-white/10">
+          Esc
+        </kbd>
+      </button>
     </div>
   );
 }

@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useCountdownStore } from '@/stores/useCountdownStore';
 import { useBatchStore } from '@/stores/useBatchStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
-import { formatTimestamp } from '@/lib/youtube';
+import { cleanYouTubeTitle, formatTimestamp } from '@/lib/youtube';
 import { prepareRoute } from '@/lib/lumi/navigation';
 import { useNavigate } from '@tanstack/react-router';
 import { pushSmartToast } from '@/components/ui/SmartToast';
@@ -101,11 +101,14 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
     await pulse.events.put(record);
     next(0);
     add(false);
-    if (user && !demo) {
+    if (user && !demo && !isTableKnownMissing('study_preferences')) {
       const { error } = await supabase
         .from('study_preferences')
         .upsert({ user_id: user, mantra, favorite, changed: record.time });
-      if (error) pushSmartToast('Saved on this device · cloud sync pending', 'info');
+      if (error) {
+        markTableMissing('study_preferences', error);
+        pushSmartToast('Saved on this device · cloud sync pending', 'info');
+      }
     }
   }
   const resume = Object.values(batches)
@@ -150,7 +153,8 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
         </button>
         {resume && (
           <button
-            className="resume-pill"
+            type="button"
+            className="inline-flex max-w-[min(100%,380px)] items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] backdrop-blur-md transition hover:brightness-110 active:scale-[0.98]"
             onClick={() => {
               prepareRoute('/batches');
               void nav({
@@ -160,11 +164,13 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
               });
             }}
           >
-            <Play size={13} />
+            <Play size={13} className="shrink-0 text-[var(--accent-primary)]" />
             <span className="truncate">
-              Continue {batches[resume.batch_id]?.title} · {resume.title}
-            </span>{' '}
-            @ {formatTimestamp(resume.last_watched_sec)}
+              Continue {cleanYouTubeTitle(batches[resume.batch_id]?.title)} · {cleanYouTubeTitle(resume.title)}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--accent-primary)]">
+              @ {formatTimestamp(resume.last_watched_sec)}
+            </span>
           </button>
         )}
       </div>

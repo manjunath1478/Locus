@@ -491,77 +491,88 @@ export default function StudyModePage() {
           backdropGrain={config.backdropGrain}
         />
 
-        {/* 1. Top Row — Slim macOS Menu Bar with Unified Live Pill */}
+        {/* 1. Top Row — Slim macOS Menu Bar with Unified Live Pill (2-row responsive on mobile) */}
         <header
           data-testid="study-top-hud"
-          className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_82%,transparent)] px-4 backdrop-blur-xl sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr]"
+          className="relative z-30 flex shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-surface)_84%,transparent)] px-3 backdrop-blur-xl sm:px-6 md:grid md:h-12 md:grid-cols-[1fr_auto_1fr] md:items-center md:gap-3"
         >
-          {/* Left: Active Session / Task Title */}
-          <div className="flex min-w-0 items-center gap-2 justify-self-start">
-            <span
-              aria-hidden="true"
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{
-                backgroundColor:
-                  (resolvedWorkspaceId &&
-                    workspaces[resolvedWorkspaceId]?.badge_color) ||
-                  'var(--accent-primary)',
-              }}
-            />
-            <span
-              title={config.intentionTitle || workspaceName}
-              className="max-w-[160px] truncate text-xs font-semibold tracking-tight text-[var(--text-primary)] sm:max-w-[260px]"
-            >
-              {config.intentionTitle || workspaceName}
-            </span>
+          {/* Mobile Row 1 / Desktop Left + Right */}
+          <div className="flex h-11 w-full items-center justify-between gap-2 md:contents">
+            {/* Left: Active Session / Task Title */}
+            <div className="flex min-w-0 flex-1 items-center gap-2 justify-self-start md:flex-initial">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor:
+                    (resolvedWorkspaceId &&
+                      workspaces[resolvedWorkspaceId]?.badge_color) ||
+                    'var(--accent-primary)',
+                }}
+              />
+              <span
+                title={config.intentionTitle || workspaceName}
+                className="min-w-0 truncate text-xs font-semibold tracking-tight text-[var(--text-primary)] md:max-w-[260px]"
+              >
+                {config.intentionTitle || workspaceName}
+              </span>
+            </div>
+
+            {/* Center (Desktop only in grid column 2) */}
+            <div className="hidden items-center justify-center justify-self-center md:flex">
+              <TopHudDynamicIslands />
+            </div>
+
+            {/* Right: Compact Backdrop Studio, Fullscreen & Exit Study Mode */}
+            <div className="flex shrink-0 items-center gap-1 justify-self-end sm:gap-1.5">
+              <FlowButton
+                variant="ghost"
+                size="sm"
+                data-testid="open-background-studio-btn"
+                onClick={() => setBgStudioOpen(true)}
+                aria-label="Open Theme and Backdrop Studio"
+                title="Theme & Backdrop Studio"
+                className="h-8 w-8 min-w-[32px] sm:min-w-[36px]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </FlowButton>
+
+              <FlowButton
+                variant="ghost"
+                size="sm"
+                onClick={() => void handleToggleFullscreen()}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                className="h-8 w-8 min-w-[32px] sm:min-w-[36px]"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </FlowButton>
+
+              <FlowButton
+                variant="ghost"
+                size="sm"
+                onClick={handleExitRequest}
+                data-testid="exit-cinematic-btn"
+                aria-label="Exit Study Mode"
+                title="Exit Study Mode"
+                className="h-8 min-w-[32px] gap-1.5 px-2 sm:px-2.5"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Exit</span>
+              </FlowButton>
+            </div>
           </div>
 
-          {/* Center: Unified macOS Focus + Music Live Pill */}
-          <div className="flex items-center justify-center justify-self-center">
+          {/* Mobile Row 2: Centered Dynamic Island Focus + Music Pill (Zero Crowding) */}
+          <div
+            data-testid="study-mobile-islands"
+            className="flex w-full items-center justify-center pb-2 md:hidden"
+          >
             <TopHudDynamicIslands />
-          </div>
-
-          {/* Right: Compact Backdrop Studio, Fullscreen & Exit Study Mode */}
-          <div className="flex shrink-0 items-center gap-1.5 justify-self-end">
-            <FlowButton
-              variant="ghost"
-              size="sm"
-              data-testid="open-background-studio-btn"
-              onClick={() => setBgStudioOpen(true)}
-              aria-label="Open Theme and Backdrop Studio"
-              title="Theme & Backdrop Studio"
-              className="h-8 w-8 min-w-[44px]"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            </FlowButton>
-
-            <FlowButton
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleToggleFullscreen()}
-              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-              className="h-8 w-8 min-w-[44px]"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </FlowButton>
-
-            <FlowButton
-              variant="ghost"
-              size="sm"
-              onClick={handleExitRequest}
-              data-testid="exit-cinematic-btn"
-              aria-label="Exit Study Mode"
-              title="Exit Study Mode"
-              className="h-8 min-w-auto px-2.5 gap-1.5"
-            >
-              <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Exit</span>
-            </FlowButton>
           </div>
         </header>
 

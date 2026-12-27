@@ -65,7 +65,7 @@ export function StudyTool(
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1 p-1 text-xs"
+      className="inline-flex min-h-[30px] min-w-[30px] items-center justify-center gap-1 rounded-locus-sm px-1.5 py-1 text-xs transition hover:bg-[var(--bg-pill-track)]"
       title={label}
       aria-label={label}
       disabled={busy}

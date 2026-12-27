@@ -1226,7 +1226,7 @@ export function PlaygroundPage({
               }
             }}
             title={activeThread ? 'Click to rename chat' : shownTitle}
-            className="max-w-full truncate text-left font-display text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)]"
+            className="inline-flex min-h-[32px] max-w-full items-center truncate rounded-locus-sm px-1.5 text-left font-display text-sm font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--accent-primary)]"
           >
             {shownTitle}
           </button>
@@ -1369,7 +1369,13 @@ export function PlaygroundPage({
           setShowJumpToBottom((prev) => (prev === shouldShow ? prev : shouldShow));
         }}
       >
-        <div className={cn('mx-auto w-full max-w-[740px]', firstEmpty && 'h-full')}>
+        <div
+          className={cn(
+            'mx-auto w-full',
+            embeddedVideoTutor || embeddedPdfTutor ? 'max-w-full' : 'max-w-[840px]',
+            firstEmpty && 'h-full',
+          )}
+        >
           {firstEmpty ? (
             <AIWelcomeStage
               embeddedMode={embeddedVideoTutor ? 'video' : embeddedPdfTutor ? 'pdf' : null}

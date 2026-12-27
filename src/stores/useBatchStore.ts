@@ -38,7 +38,7 @@ import {
   updateLocalVideoAssetDuration,
 } from '@/lib/dexie';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import { buildRevisionDeepLink, getYouTubeThumbnail, parseYouTubeInput } from '@/lib/youtube';
+import { buildRevisionDeepLink, cleanYouTubeTitle, getYouTubeThumbnail, parseYouTubeInput } from '@/lib/youtube';
 import { useScheduleStore, type UpsertBatchBlocksSummary } from '@/stores/useScheduleStore';
 import type {
   Batch,
@@ -1388,7 +1388,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
         user_id: userId,
         workspace_ids: targetWorkspaces,
         playlist_id: parsed.playlistId,
-        title: extracted.title,
+        title: cleanYouTubeTitle(extracted.title) || extracted.title,
         channel_title: extracted.channelTitle,
         thumbnail_url: extracted.thumbnailUrl,
         linked_folder_id: null,
@@ -1406,7 +1406,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
         source_type: 'youtube',
         youtube_id: v.youtubeId,
         storage_path: null,
-        title: v.title,
+        title: cleanYouTubeTitle(v.title) || v.title,
         position: v.position ?? idx,
         original_position: v.position ?? idx,
         duration_sec: v.durationSec > 0 ? v.durationSec : 0,
@@ -1423,7 +1423,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
           user_id: state.ownerUserId,
           workspace_ids: targetWorkspaces,
           playlist_id: parsed.playlistId,
-          title: extracted.title,
+          title: cleanYouTubeTitle(extracted.title) || extracted.title,
           channel_title: extracted.channelTitle,
           thumbnail_url: extracted.thumbnailUrl,
         };

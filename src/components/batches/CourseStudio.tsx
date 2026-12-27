@@ -37,11 +37,12 @@ import {
   type BatchModule,
 } from '@/lib/batchifyEngine';
 import {
+  cleanYouTubeTitle,
   extractVideoIdFromMixOrUrl,
   isPersonalizedYouTubeMixId,
   parseYouTubeInput,
 } from '@/lib/youtube';
-import { AlertTriangle, Folder, Play } from 'lucide-react';
+import { AlertTriangle, Flame, Folder, Play, Sparkles, Trophy } from 'lucide-react';
 import { motion } from 'motion/react';
 import { WorkspaceBranch, treeBranchItemClass } from '@/components/ui/WorkspaceBranch';
 
@@ -91,16 +92,47 @@ export function CourseStudio({
     [topic, write] = useState(''),
     [file, attach] = useState<File | null>(null);
   useEffect(() => {
+    if (batch) return;
+    try {
+      const pending = sessionStorage.getItem('locus_pending_course_topic')?.trim();
+      if (pending) {
+        sessionStorage.removeItem('locus_pending_course_topic');
+        choose(2);
+        write(pending);
+        update((prev) => ({ ...prev, title: prev.title || pending }));
+      }
+    } catch {
+      // ignore
+    }
+  }, [batch]);
+  const metadataCacheRef = useRef<Map<string, Lesson[]>>(new Map());
+  const [manualDeadline, setManualDeadline] = useState(Boolean(batch?.target_date));
+  useEffect(() => {
     let stale = false;
-    setMetadata([]);
-    setReading('');
-    setMixNotice(null);
-    if (source !== 0 || !urls.trim()) return;
+    const normalizedUrls = urls.trim();
+    if (!normalizedUrls) {
+      setMetadata([]);
+      setReading('');
+      setMixNotice(null);
+      return;
+    }
+    if (source !== 0) return;
 
-    const tokens = urls.trim().split(/\s+/).filter(Boolean);
+    const cached = metadataCacheRef.current.get(normalizedUrls);
+    if (cached) {
+      setMetadata(cached);
+      setReading('');
+      setMixNotice(null);
+      return;
+    }
+
+    setMixNotice(null);
+    const tokens = normalizedUrls.split(/\s+/).filter(Boolean);
     for (const token of tokens) {
       const parsed = parseYouTubeInput(token);
       if (parsed.playlistId && isPersonalizedYouTubeMixId(parsed.playlistId)) {
+        setMetadata([]);
+        setReading('');
         setMixNotice({
           playlistId: parsed.playlistId,
           fallbackVideoId: extractVideoIdFromMixOrUrl(token),
@@ -112,11 +144,16 @@ export function CourseStudio({
     setReading('Reading video details…');
     const timer = setTimeout(
       () =>
-        void sources(urls, '', null, 0)
+        void sources(normalizedUrls, '', null, 0)
           .then((rows) => {
             if (!stale) {
-              setMetadata(rows);
-              setReading(rows.length ? '' : 'No available videos');
+              const cleanedRows = rows.map((r) => ({
+                ...r,
+                title: cleanYouTubeTitle(r.title) || r.title,
+              }));
+              metadataCacheRef.current.set(normalizedUrls, cleanedRows);
+              setMetadata(cleanedRows);
+              setReading(cleanedRows.length ? '' : 'No available videos');
             }
           })
           .catch((e) => {
@@ -154,6 +191,35 @@ export function CourseStudio({
     dna: useAiStore.getState().learningStyleDna,
   }));
   const patch = (p: Partial<Course>) => update({ ...c, ...p });
+  const dynamicCourseDays = useMemo(() => {
+    const dailyMins = Math.max(20, Number(c.budget) || 60);
+    if (source === 0 && metadata.length > 0) {
+      const totalMins = metadata.reduce((sum, l) => sum + Math.max(5, (l.durationSec || 900) / 60), 0);
+      return Math.max(1, Math.ceil(totalMins / dailyMins));
+    }
+    if (source === 1 && videos.length > 0) {
+      const totalMins = videos.reduce((sum, v) => sum + Math.max(5, (v.duration_sec || 900) / 60), 0);
+      return Math.max(1, Math.ceil(totalMins / dailyMins));
+    }
+    if (c.lessons.length > 0) {
+      const totalMins = c.lessons.reduce((sum, l) => sum + Math.max(5, (l.durationSec || 900) / 60), 0);
+      return Math.max(1, Math.ceil(totalMins / dailyMins));
+    }
+    if (source === 2 && topic.trim().length > 0) {
+      const unitLines = topic
+        .split(/\n+|[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean).length;
+      const estLessons = Math.max(6, Math.min(40, unitLines * 2));
+      return Math.max(3, Math.ceil((estLessons * 20) / dailyMins));
+    }
+    return Math.max(3, Math.ceil(420 / dailyMins));
+  }, [source, metadata, videos, c.lessons, c.budget, topic]);
+  useEffect(() => {
+    if (manualDeadline) return;
+    const nextDeadline = date(dynamicCourseDays);
+    update((prev) => (prev.deadline === nextDeadline ? prev : { ...prev, deadline: nextDeadline }));
+  }, [dynamicCourseDays, manualDeadline]);
   const restored = useRef(false);
   useEffect(() => {
     if (!prior || restored.current) return;
@@ -399,7 +465,7 @@ export function CourseStudio({
         className="liquid-glass study-panel locus-overlay-safe study-stack w-full max-w-4xl max-h-[92dvh] overflow-auto"
       >
         <header className="study-row justify-between">
-          <h2>AI Course Studio</h2>
+          <h2>Create Course · AI Studio</h2>
           {meta && !busy && (
             <AiEngineBadge meta={meta} offline={meta.source === 'deterministic-engine'} />
           )}
@@ -585,18 +651,39 @@ export function CourseStudio({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="course-studio-deadline-input"
-                    className="block text-xs font-medium text-[var(--text-secondary)]"
-                  >
-                    Target Date
-                  </label>
+                  <div className="flex items-center justify-between gap-1">
+                    <label
+                      htmlFor="course-studio-deadline-input"
+                      className="block text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Target Date
+                    </label>
+                    {manualDeadline ? (
+                      <button
+                        type="button"
+                        onClick={() => setManualDeadline(false)}
+                        className="text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                      >
+                        Auto
+                      </button>
+                    ) : (
+                      <span
+                        data-testid="dynamic-deadline-badge"
+                        className="font-mono text-[10px] text-[var(--accent-primary)]"
+                      >
+                        Auto · {dynamicCourseDays}d
+                      </span>
+                    )}
+                  </div>
                   <input
                     id="course-studio-deadline-input"
                     className="h-9 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     type="date"
                     value={c.deadline}
-                    onChange={(e) => patch({ deadline: e.target.value })}
+                    onChange={(e) => {
+                      setManualDeadline(true);
+                      patch({ deadline: e.target.value });
+                    }}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -630,10 +717,62 @@ export function CourseStudio({
                   />
                 </div>
               </div>
-              <div className="rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 py-2 text-xs tabular-nums text-[var(--text-secondary)]">
-                {estimate.length
-                  ? 'Estimated · ' + paceLabel(pace)
-                  : 'Daily pace will appear when lesson durations are available'}
+              <div
+                data-testid="duolingo-daily-goal-picker"
+                className="rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/75 p-3"
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Flame className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                    Daily Goal &amp; Streak Commitment
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-amber-600 dark:text-amber-300">
+                    <Trophy className="h-3 w-3" aria-hidden="true" />
+                    7d Streak: +{Math.round(c.budget * 2 * 7)} XP
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    { mins: 20, label: 'Casual', xp: 40, tag: 'Easy win' },
+                    { mins: 45, label: 'Regular', xp: 90, tag: 'Recommended' },
+                    { mins: 90, label: 'Intense', xp: 180, tag: 'Exam sprint' },
+                  ] as const).map((tier) => {
+                    const active = c.budget === tier.mins;
+                    return (
+                      <button
+                        key={tier.label}
+                        type="button"
+                        data-testid={`daily-goal-${tier.label.toLowerCase()}`}
+                        onClick={() => patch({ budget: tier.mins })}
+                        className={cn(
+                          'flex flex-col items-start rounded-locus-sm border px-2.5 py-2 text-left transition',
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-sm'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
+                        )}
+                      >
+                        <span className="flex w-full items-center justify-between text-xs font-semibold">
+                          <span>{tier.label}</span>
+                          <span className="font-mono text-[10px] text-[var(--accent-primary)]">
+                            +{tier.xp} XP
+                          </span>
+                        </span>
+                        <span className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                          {tier.mins}m/day · {tier.tag}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" aria-hidden="true" />
+                    {estimate.length
+                      ? 'Estimated · ' + paceLabel(pace)
+                      : 'Daily pace updates automatically once lessons load'}
+                  </span>
+                  <span className="text-[10px] text-[var(--text-muted)]">1 Streak Freeze at 7d</span>
+                </div>
               </div>
               <AppleButton
                 variant="primary"

@@ -14,8 +14,6 @@ import {
 import { LocusBrandMark } from '@/components/ui/LocusBrandMark';
 import {
   classifyRouteUniverse,
-  isBatchifyPath,
-  UNIVERSE_STORAGE_KEY,
   type UniverseId,
 } from '@/features/universe/universeUtils';
 import { cn } from '@/lib/utils';
@@ -95,22 +93,13 @@ export function TopHud({
       recordStudyVibeRoute(pathname);
     }
 
-    try {
-      window.localStorage.setItem(UNIVERSE_STORAGE_KEY, target);
-    } catch {
-      // ignore storage restrictions
-    }
-
-    useUniverseStore.setState({
-      activeUniverse: target,
-      transitioningTo: null,
+    useUniverseStore.getState().switchUniverse({
+      currentPathname: pathname,
+      explicitTarget: target,
+      navigateTo: (dest) => {
+        void navigate({ to: dest as '/' });
+      },
     });
-
-    if (target === 'studyvibe' && isBatchifyPath(pathname)) {
-      void navigate({ to: '/' });
-    } else if (target === 'batchify' && !isBatchifyPath(pathname)) {
-      void navigate({ to: '/batches' });
-    }
   };
 
   return (
@@ -137,7 +126,7 @@ export function TopHud({
           damping: mobileHidden ? 26 : 22,
         }}
         className={cn(
-          'sticky top-0 z-40 h-12 w-full shrink-0 border-b border-[var(--border-subtle)]',
+          'sticky top-0 z-40 min-h-12 w-full shrink-0 border-b border-[var(--border-subtle)]',
           scrolled ? 'shadow-sm' : '',
         )}
       >
@@ -288,6 +277,14 @@ export function TopHud({
             {/* 5. Far-Right Profile Avatar (clean circle, zero partial wedge) */}
             <TopHudUserMenu />
           </div>
+        </div>
+
+        {/* Mobile Dynamic Island Sub-Bar: Live Focus Timer + Music Controls */}
+        <div
+          data-testid="mobile-top-hud-islands"
+          className="flex w-full items-center justify-center border-t border-[var(--border-subtle)]/50 px-2.5 py-1.5 md:hidden"
+        >
+          <TopHudDynamicIslands />
         </div>
       </motion.header>
     </>

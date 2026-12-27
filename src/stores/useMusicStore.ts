@@ -1216,8 +1216,9 @@ export const useMusicStore = create<MusicStoreState>((set, get) => ({
 
     if (user && !isDemoMode && isSupabaseConfigured) {
       try {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(newTrack.id);
         await supabase.from('music_tracks').insert({
-          id: newTrack.id,
+          ...(isUuid ? { id: newTrack.id } : {}),
           user_id: user.id,
           title: newTrack.title,
           artist: newTrack.artist,
@@ -1300,8 +1301,9 @@ export const useMusicStore = create<MusicStoreState>((set, get) => ({
           });
 
         if (!uploadErr) {
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
           await supabase.from('music_tracks').insert({
-            id,
+            ...(isUuid ? { id } : {}),
             user_id: user.id,
             title: cleanTitle,
             artist: 'Local Audio · Offline',

@@ -6,3 +6,5 @@ dist/
 .aistudio/
 *.log
 .DS_Store
+
+qa-proof/

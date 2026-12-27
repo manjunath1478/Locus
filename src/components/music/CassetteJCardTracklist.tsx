@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Disc3,
   Download,
   FileJson,
   Link2,
@@ -11,6 +12,7 @@ import {
   Pause,
   Play,
   Plus,
+  Shuffle,
   Trash2,
   Upload,
   X,
@@ -106,90 +108,138 @@ export function CassetteJCardTracklist({
       data-testid="cassette-jcard-tracklist"
       className="glass-card overflow-hidden rounded-locus-lg border border-[var(--border-subtle)]"
     >
-      {/* J-Card Spine Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 px-5 py-3.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] font-bold tracking-widest text-[var(--accent-primary)] uppercase">
-              J-CARD LINER NOTES · {tapeBadge}
-            </span>
-            <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-              {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-            </span>
-          </div>
-          <h2 className="mt-0.5 truncate font-display text-base font-semibold text-[var(--text-primary)]">
-            {viewedPlaylist ? viewedPlaylist.name : 'All Unified Tracks'}
-          </h2>
-          {viewedPlaylist?.description ? (
-            <p className="truncate text-xs text-[var(--text-muted)]">
-              {viewedPlaylist.description}
-            </p>
-          ) : null}
-        </div>
+      {/* Apple Music-Style Playlist Hero Header */}
+      <div
+        data-testid="apple-music-playlist-hero"
+        className="relative overflow-hidden border-b border-[var(--border-subtle)] bg-gradient-to-b from-[var(--bg-elevated)]/90 to-[var(--bg-surface)] px-5 py-4"
+      >
+        {(() => {
+          const coverTrack = tracks.find((t) => t.cover_url || t.youtube_id);
+          const heroCover =
+            coverTrack?.cover_url ||
+            (coverTrack?.youtube_id
+              ? `https://i.ytimg.com/vi/${coverTrack.youtube_id}/mqdefault.jpg`
+              : null);
+          return (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              {/* Square Rounded Apple Music Artwork */}
+              <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-br from-rose-500/25 via-[var(--accent-soft)] to-indigo-500/20 shadow-[0_12px_28px_-10px_rgba(0,0,0,0.45)]">
+                {heroCover ? (
+                  <img
+                    src={heroCover}
+                    alt={viewedPlaylist ? viewedPlaylist.name : 'Library artwork'}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="grid h-full w-full place-items-center text-[var(--accent-primary)]">
+                    <Disc3 className="h-9 w-9 opacity-85" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="jcard-toggle-add-drawer"
-            onClick={() => setDrawerOpen((prev) => !prev)}
-            className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-locus-sm border px-3 text-xs font-semibold transition',
-              drawerOpen
-                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-primary)] hover:border-[var(--accent-border)]',
-            )}
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Add Track</span>
-          </button>
+              {/* Metadata + Apple Music Play / Shuffle / Unified Add Controls */}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] font-semibold tracking-wider text-[var(--accent-primary)] uppercase">
+                    {viewedPlaylist ? 'Playlist' : 'Apple Music Library'} · {tapeBadge}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                    {tracks.length} {tracks.length === 1 ? 'song' : 'songs'}
+                  </span>
+                </div>
+                <h2 className="mt-0.5 truncate font-display text-lg font-bold tracking-tight text-[var(--text-primary)]">
+                  {viewedPlaylist ? viewedPlaylist.name : 'All Library Tracks'}
+                </h2>
+                {viewedPlaylist?.description ? (
+                  <p className="truncate text-xs text-[var(--text-muted)]">
+                    {viewedPlaylist.description}
+                  </p>
+                ) : null}
 
-          <button
-            type="button"
-            data-testid="import-playlist-json-btn"
-            onClick={() => jsonInputRef.current?.click()}
-            title="Import mixtape from .json file"
-            className="inline-flex h-8 items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-[11px] font-semibold text-[var(--text-secondary)] transition hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
-          >
-            <FileJson className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-            <span>Import .json</span>
-          </button>
-          <input
-            ref={jsonInputRef}
-            data-testid="import-playlist-json-input"
-            type="file"
-            accept=".json,application/json"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void onImportJson(file);
-              e.target.value = '';
-            }}
-            className="hidden"
-          />
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="apple-music-play-all-btn"
+                    disabled={tracks.length === 0}
+                    onClick={() => {
+                      if (tracks[0]) onPlayTrack(tracks[0].id);
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#FA2D48] px-4 text-xs font-semibold text-white shadow-sm transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    <span>Play</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="apple-music-shuffle-btn"
+                    disabled={tracks.length === 0}
+                    onClick={() => {
+                      if (tracks.length > 0) {
+                        const pick = tracks[Math.floor(Math.random() * tracks.length)];
+                        if (pick) onPlayTrack(pick.id);
+                      }
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-border)] active:scale-[0.98] disabled:opacity-40"
+                  >
+                    <Shuffle className="h-3.5 w-3.5 text-[#FA2D48]" aria-hidden="true" />
+                    <span>Shuffle</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="jcard-toggle-add-drawer"
+                    onClick={() => setDrawerOpen((prev) => !prev)}
+                    className={cn(
+                      'inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition',
+                      drawerOpen
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-primary)] hover:border-[var(--accent-border)]',
+                    )}
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Add Music</span>
+                  </button>
 
-          {viewedPlaylist && onExportJson ? (
-            <button
-              type="button"
-              onClick={onExportJson}
-              title="Export mixtape as .json"
-              className="inline-flex h-8 items-center gap-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
-            >
-              <Download className="h-3 w-3" aria-hidden="true" />
-              <span>.json</span>
-            </button>
-          ) : null}
+                  {viewedPlaylist && onExportJson ? (
+                    <button
+                      type="button"
+                      onClick={onExportJson}
+                      title="Export playlist as .json"
+                      className="inline-flex h-9 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      <span>.json</span>
+                    </button>
+                  ) : null}
 
-          {viewedPlaylist && onExportM3u ? (
-            <button
-              type="button"
-              onClick={onExportM3u}
-              title="Export mixtape as .m3u"
-              className="inline-flex h-8 items-center gap-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
-            >
-              <Download className="h-3 w-3" aria-hidden="true" />
-              <span>.m3u</span>
-            </button>
-          ) : null}
-        </div>
+                  {viewedPlaylist && onExportM3u ? (
+                    <button
+                      type="button"
+                      onClick={onExportM3u}
+                      title="Export playlist as .m3u"
+                      className="inline-flex h-9 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-[11px] font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      <span>.m3u</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+        <input
+          ref={jsonInputRef}
+          data-testid="import-playlist-json-input"
+          type="file"
+          accept=".json,application/json"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void onImportJson(file);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
       </div>
 
       {/* Quick Add Track Drawer (YouTube URL / Local MP3 / .json Import / Quick Focus Streams) */}
@@ -248,10 +298,19 @@ export function CassetteJCardTracklist({
                   type="button"
                   data-testid="music-upload-mp3-btn"
                   onClick={() => audioInputRef.current?.click()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
                 >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Upload MP3 / WAV</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="import-playlist-json-btn"
+                  onClick={() => jsonInputRef.current?.click()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+                >
+                  <FileJson className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span>Import Playlist .json</span>
                 </button>
                 <input
                   ref={audioInputRef}
