@@ -56,6 +56,7 @@ const ROUTE_SYNONYMS: ReadonlyArray<[RegExp, string]> = [
   [/^(?:goals?)$/i, '/tools?tool=goals'],
   [/^(?:tools?)$/i, '/tools'],
   [/^(?:settings?|preferences?|सेटिंग्स|ಸೆಟ್ಟಿಂಗ್ಸ್)$/i, '/settings'],
+  [/^(?:notifications?|alerts?|updates?)$/i, '/notifications'],
   [/^(?:standby|desk\s*display)$/i, '/standby'],
 ];
 
@@ -167,6 +168,7 @@ const FUZZY_ROUTE_TARGETS: ReadonlyArray<{ label: string; route: string }> = [
   { label: 'flashcards', route: '/tools?tool=flashcards' },
   { label: 'mind maps', route: '/tools?tool=mindmaps' },
   { label: 'whiteboard', route: '/tools?tool=whiteboard' },
+  { label: 'notifications alerts updates', route: '/notifications' },
   { label: 'settings preferences', route: '/settings' },
 ];
 

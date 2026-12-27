@@ -2095,21 +2095,12 @@ export const useBatchStore = create<BatchState>((set, get) => {
 
       if (!changed) return;
 
-      const isSilentSave =
-        Boolean(options?.silent) && isCompleted === undefined && incomingDuration === undefined;
-
-      if (isSilentSave) {
-        // Persist via the single centralized snapshot writer so Up Next, Auto-Advance & Micro-Recall
-        // are NEVER wiped during silent 15s checkpoints (B-03).
-        persistSnapshot({
-          videosByBatch: { ...s.videosByBatch, [batchId]: nextVideos },
-        });
-      } else {
-        set((curr) => ({
-          videosByBatch: { ...curr.videosByBatch, [batchId]: nextVideos },
-        }));
-        persistSnapshot();
-      }
+      // Always update in-memory Zustand state alongside snapshot persistence so 15s checkpoints
+      // are never overwritten with stale `last_watched_sec` when another action persists the store.
+      set((curr) => ({
+        videosByBatch: { ...curr.videosByBatch, [batchId]: nextVideos },
+      }));
+      persistSnapshot();
 
       if (canSyncRemote()) {
         const patch: Partial<BatchVideo> = { last_watched_sec: floored };

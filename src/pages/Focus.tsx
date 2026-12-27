@@ -45,12 +45,17 @@ import {
 } from '@/lib/musicUtils';
 import { cn } from '@/lib/utils';
 import { subscribeLumiBridge } from '@/lib/lumi/lumiDomBridge';
+import { useBatchStore } from '@/stores/useBatchStore';
 import { useCommandStore } from '@/stores/useCommandStore';
+import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useMusicStore } from '@/stores/useMusicStore';
 import { usePomodoroStore } from '@/stores/usePomodoroStore';
+import { useRetentionStore } from '@/stores/retentionStore';
 import { useThemeStore } from '@/stores/useThemeStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { FlowButton } from '@/components/ui/FlowButton';
+import { HoldToConfirmButton } from '@/components/ui/HoldToConfirmButton';
+import { formatTimestamp } from '@/lib/youtube';
 import { getRitualCopy } from '@/theme/ritualCopy';
 import { playThemeSfx } from '@/theme/sfx';
 
@@ -188,6 +193,10 @@ export default function FocusPage() {
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
 
+  const batches = useBatchStore((s) => s.batches);
+  const batchOrder = useBatchStore((s) => s.batchOrder);
+  const videosByBatch = useBatchStore((s) => s.videosByBatch);
+
   const tasksById = useCommandStore((s) => s.tasksById);
   const taskOrder = useCommandStore((s) => s.taskOrder);
   const focusSessions = useCommandStore((s) => s.focusSessions);
@@ -202,13 +211,35 @@ export default function FocusPage() {
   const [ambientOpen, setAmbientOpen] = useState(false);
   const [zenRevealed, setZenRevealed] = useState(false);
   const [momentumVisible, setMomentumVisible] = useState(false);
+  const [takeawayOpen, setTakeawayOpen] = useState(false);
+  const [takeawayDraft, setTakeawayDraft] = useState('');
+  const [takeawaySaved, setTakeawaySaved] = useState(false);
   const [artifact, setArtifact] = useState<FocusArtifactId>('crystalline-bonsai');
   const [deepLockOn, setDeepLockOn] = useState(false);
   const [shieldBanner, setShieldBanner] = useState<string | null>(null);
   const [flowBreaksCount, setFlowBreaksCount] = useState(0);
   const [receipt, setReceipt] = useState<FocusReceiptData | null>(null);
   const [plannedSubject, setPlannedSubject] = useState<string | null>(null);
+  const [hospitalityDismissed, setHospitalityDismissed] = useState(false);
   const [ignitionActive, setIgnitionActive] = useState(false);
+
+  // Hospitality #1: anticipate the user's active study context from their latest paused lecture
+  const recentLectureCue = useMemo(() => {
+    for (const batchId of batchOrder) {
+      const batch = batches[batchId];
+      if (!batch) continue;
+      const vids = videosByBatch[batchId] ?? [];
+      const inProgress = vids.find((v) => !v.is_completed && (v.last_watched_sec ?? 0) > 15);
+      if (inProgress) {
+        return {
+          batchTitle: batch.title,
+          videoTitle: inProgress.title,
+          pausedAtLabel: formatTimestamp(inProgress.last_watched_sec ?? 0),
+        };
+      }
+    }
+    return null;
+  }, [batchOrder, batches, videosByBatch]);
   const [pendingSwitchMode, setPendingSwitchMode] = useState<PomodoroModeId | null>(null);
   const leftTabAtRef = useRef<number | null>(null);
   const [customDraft, setCustomDraft] = useState<string>(
@@ -255,11 +286,11 @@ export default function FocusPage() {
         leftTabAtRef.current = null;
         useLumiPresenceStore.getState().emitLumiEvent('tab_nudge', 1800);
         if (awaySec <= 15) {
-          setShieldBanner(`Flow Shield held! You were away ${awaySec}s — stay locked in.`);
+          setShieldBanner(`Back in ${awaySec}s — your flow held. Stay with it.`);
         } else {
           setFlowBreaksCount((c) => c + 1);
           setShieldBanner(
-            `Flow Shield cracked after ${awaySec}s away — regain focus to rebuild.`,
+            `You set this sprint for a reason (${awaySec}s away). Past you wanted this finished.`,
           );
         }
       }
@@ -497,6 +528,42 @@ export default function FocusPage() {
           </button>
         </div>
 
+        {/* Hospitality Pre-Fill Context Cue — meets you where you paused */}
+        {!plannedSubject && !hospitalityDismissed && recentLectureCue && !isRunning ? (
+          <div
+            data-testid="focus-hospitality-cue"
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              'mb-2 flex flex-wrap items-center justify-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs text-[var(--text-secondary)] shadow-sm',
+              fadeClass,
+            )}
+          >
+            <span className="max-w-[260px] truncate sm:max-w-[360px]">
+              Paused on <strong className="font-semibold text-[var(--text-primary)]">{recentLectureCue.videoTitle}</strong> ({recentLectureCue.pausedAtLabel})
+            </span>
+            <button
+              type="button"
+              data-testid="focus-use-hospitality-subject-btn"
+              onClick={() => {
+                setPlannedSubject(recentLectureCue.batchTitle);
+                usePomodoroStore.setState({ focusLabel: recentLectureCue.videoTitle });
+                playThemeSfx(effectiveTheme, 'tap', sfxOn);
+              }}
+              className="rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)] transition hover:opacity-90"
+            >
+              Set as Sprint Focus
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss lecture suggestion"
+              onClick={() => setHospitalityDismissed(true)}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
         {/* Soft Regain Recovery Banner (non-blocking) */}
         {shieldBanner ? (
           <div
@@ -657,20 +724,36 @@ export default function FocusPage() {
           </FlowButton>
 
           <div className={cn('flex items-center gap-2', fadeClass)}>
-            {/* Reset — glass icon button, spring press */}
-            <FlowButton
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                reset();
-                playThemeSfx(effectiveTheme, 'tap', sfxOn);
-              }}
-              aria-label="Reset timer"
-              title="Reset"
-              className="min-w-[46px] min-h-[46px] p-0 hover:shadow-[var(--glass-rim)]"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            </FlowButton>
+            {/* Reset — 1.5s Hold-to-End guard during active Deep Lock sprint; instant otherwise */}
+            {deepLockOn && isRunning ? (
+              <HoldToConfirmButton
+                testId="focus-hold-reset-btn"
+                durationMs={1500}
+                label="Hold to Reset"
+                holdingLabel="Holding…"
+                ariaLabel="Hold 1.5 seconds to reset Deep Lock sprint"
+                title="Hold 1.5s to end Deep Lock sprint early"
+                icon={<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
+                onConfirm={() => {
+                  reset();
+                  playThemeSfx(effectiveTheme, 'tap', sfxOn);
+                }}
+              />
+            ) : (
+              <FlowButton
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  reset();
+                  playThemeSfx(effectiveTheme, 'tap', sfxOn);
+                }}
+                aria-label="Reset timer"
+                title="Reset"
+                className="min-w-[46px] min-h-[46px] p-0 hover:shadow-[var(--glass-rim)]"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              </FlowButton>
+            )}
 
             {/* Finish — glass icon button, spring press */}
             <FlowButton
@@ -721,57 +804,115 @@ export default function FocusPage() {
               exit={{ opacity: 0, y: 6, scale: 0.96 }}
               transition={PRESS_SPRING}
               onClick={(e) => e.stopPropagation()}
-              className="mt-4 inline-flex flex-wrap items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 shadow-[var(--shadow-card)]"
+              className="mt-4 flex flex-col items-center gap-2"
             >
-              <span className="text-xs font-medium text-[var(--text-primary)]">
-                {ignitionActive ? '5m Ignition complete' : 'Sprint logged'}
-              </span>
-              {ignitionActive ? (
+              <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 shadow-[var(--shadow-card)]">
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  {ignitionActive ? '5m Ignition complete' : 'Sprint logged'}
+                </span>
+                {ignitionActive ? (
+                  <button
+                    type="button"
+                    data-testid="ignition-rollover-25m"
+                    onClick={() => {
+                      setIgnitionActive(false);
+                      setMode('pomodoro');
+                      setMomentumVisible(false);
+                      usePomodoroStore.getState().start();
+                    }}
+                    className="locus-accent-btn inline-flex min-h-[30px] items-center rounded-full px-3 text-xs font-semibold transition"
+                  >
+                    Roll Over → Full 25m
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  data-testid="ignition-rollover-25m"
+                  data-testid="focus-log-takeaway-btn"
                   onClick={() => {
-                    setIgnitionActive(false);
-                    setMode('pomodoro');
+                    setTakeawaySaved(false);
+                    setTakeawayOpen((v) => !v);
+                  }}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-primary)] transition hover:opacity-90"
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  {takeawaySaved ? 'Takeaway Saved ✓' : '1-Line Takeaway'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setMomentumVisible(false);
-                    usePomodoroStore.getState().start();
+                    void navigate({ to: '/batches' });
                   }}
                   className="locus-accent-btn inline-flex min-h-[30px] items-center rounded-full px-3 text-xs font-semibold transition"
                 >
-                  Roll Over → Full 25m
+                  Keep Momentum → Courses
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('short-break');
+                    setMomentumVisible(false);
+                    if (!usePomodoroStore.getState().isRunning) {
+                      toggleRun();
+                    }
+                  }}
+                  className="inline-flex min-h-[30px] items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  5m Break
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTakeawayOpen(false);
+                    setMomentumVisible(false);
+                  }}
+                  aria-label="Dismiss momentum prompt"
+                  className="px-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  ×
+                </button>
+              </div>
+              {takeawayOpen ? (
+                <form
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    const clean = takeawayDraft.trim();
+                    if (!clean) return;
+                    const wsIds = activeWorkspaceId !== 'all' ? [activeWorkspaceId] : [];
+                    const subjectTitle = plannedSubject || spotlightTask?.title || 'Focus Sprint';
+                    void useLibraryStore.getState().createMarkdownNote({
+                      title: `Takeaway: ${subjectTitle}`,
+                      folderId: null,
+                      workspaceIds: wsIds,
+                      contentMd: `# ${subjectTitle}\n\n- **Key Takeaway:** ${clean}\n`,
+                      openImmediately: false,
+                    });
+                    useRetentionStore.getState().recordStudyActivity({
+                      kind: 'feynman',
+                      amount: 1,
+                    });
+                    setTakeawayDraft('');
+                    setTakeawayOpen(false);
+                    setTakeawaySaved(true);
+                  }}
+                  className="flex w-full max-w-md items-center gap-2 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 shadow-[var(--shadow-card)]"
+                >
+                  <input
+                    type="text"
+                    value={takeawayDraft}
+                    onChange={(ev) => setTakeawayDraft(ev.target.value)}
+                    placeholder="One concept that clicked in this sprint..."
+                    className="min-h-[32px] flex-1 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="locus-accent-btn inline-flex min-h-[30px] items-center rounded-locus-sm px-3 text-xs font-semibold"
+                  >
+                    Save (+XP)
+                  </button>
+                </form>
               ) : null}
-              <button
-                type="button"
-                onClick={() => {
-                  setMomentumVisible(false);
-                  void navigate({ to: '/batches' });
-                }}
-                className="locus-accent-btn inline-flex min-h-[30px] items-center rounded-full px-3 text-xs font-semibold transition"
-              >
-                Keep Momentum → Courses
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('short-break');
-                  setMomentumVisible(false);
-                  if (!usePomodoroStore.getState().isRunning) {
-                    toggleRun();
-                  }
-                }}
-                className="inline-flex min-h-[30px] items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                5m Break
-              </button>
-              <button
-                type="button"
-                onClick={() => setMomentumVisible(false)}
-                aria-label="Dismiss momentum prompt"
-                className="px-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                ×
-              </button>
             </motion.div>
           ) : null}
         </AnimatePresence>

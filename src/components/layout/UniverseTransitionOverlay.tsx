@@ -613,7 +613,7 @@ export function UniverseTransitionOverlay() {
     <AnimatePresence>
       {transitioningTo && spec ? (
         renderStyle === 'curtain' ? (
-          /* STYLE 1 (Default): Twin Metallic Curtains (~950ms) */
+          /* STYLE 1 (Default): Spatial Liquid Portal — directional frosted-glass aurora morph */
           <motion.div
             key={`universe-curtain-${transitionKey}`}
             role="dialog"
@@ -623,92 +623,201 @@ export function UniverseTransitionOverlay() {
             data-transition-style="curtain"
             data-target-universe={transitioningTo}
             onClick={skipTransition}
-            initial={{ opacity: 1 }}
-            animate={{ opacity: 1 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0, 1, 1, 0] }}
             exit={{ opacity: 0 }}
+            transition={{
+              duration: totalSec,
+              times: [0, 0.22, 0.72, 1],
+              ease: [0.22, 1, 0.36, 1],
+            }}
             className="fixed inset-0 z-[99999] flex cursor-pointer items-center justify-center overflow-hidden select-none"
+            style={{
+              background: `radial-gradient(ellipse 85% 75% at 50% 46%, color-mix(in srgb, ${palette.primary} 14%, rgba(9, 10, 16, 0.88)) 0%, rgba(6, 7, 12, 0.94) 68%, rgba(4, 5, 9, 0.97) 100%)`,
+              backdropFilter: 'blur(26px) saturate(165%)',
+              WebkitBackdropFilter: 'blur(26px) saturate(165%)',
+            }}
           >
-            {/* Left Obsidian Brushed Panel */}
+            {/* Primary Directional Aurora Bloom */}
             <motion.div
               aria-hidden="true"
-              initial={{ x: '-100%' }}
-              animate={{ x: ['-100%', '0%', '0%', '-100%'] }}
+              initial={{
+                x: transitioningTo === 'batchify' ? '-24%' : '24%',
+                y: '-8%',
+                scale: 0.72,
+                opacity: 0,
+              }}
+              animate={{
+                x:
+                  transitioningTo === 'batchify'
+                    ? ['-24%', '4%', '16%']
+                    : ['24%', '-4%', '-16%'],
+                y: ['-8%', '0%', '6%'],
+                scale: [0.72, 1.12, 1.28],
+                opacity: [0, 0.58, 0],
+              }}
               transition={{
                 duration: totalSec,
-                times: [0, 0.34, 0.66, 1],
+                times: [0, 0.45, 1],
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{
-                background:
-                  'linear-gradient(135deg, #06060b 0%, #10121c 68%, #07070c 100%)',
-                borderRight: `1px solid ${palette.primary}`,
-                boxShadow: `10px 0 42px ${palette.glow}`,
+                background: `radial-gradient(circle, ${palette.primary} 0%, transparent 66%)`,
+                filter: 'blur(72px)',
               }}
-              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 will-change-transform"
+              className="pointer-events-none absolute h-[58vmax] w-[58vmax] rounded-full will-change-transform"
             />
-            {/* Right Obsidian Brushed Panel */}
+
+            {/* Secondary Counter-Glide Prism Bloom */}
             <motion.div
               aria-hidden="true"
-              initial={{ x: '100%' }}
-              animate={{ x: ['100%', '0%', '0%', '100%'] }}
+              initial={{
+                x: transitioningTo === 'batchify' ? '26%' : '-26%',
+                y: '14%',
+                scale: 0.68,
+                opacity: 0,
+              }}
+              animate={{
+                x:
+                  transitioningTo === 'batchify'
+                    ? ['26%', '-6%', '-18%']
+                    : ['-26%', '6%', '18%'],
+                y: ['14%', '2%', '-8%'],
+                scale: [0.68, 1.06, 1.22],
+                opacity: [0, 0.44, 0],
+              }}
               transition={{
                 duration: totalSec,
-                times: [0, 0.34, 0.66, 1],
+                times: [0, 0.5, 1],
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{
-                background:
-                  'linear-gradient(225deg, #06060b 0%, #10121c 68%, #07070c 100%)',
-                borderLeft: `1px solid ${palette.secondary}`,
-                boxShadow: `-10px 0 42px ${palette.glow}`,
+                background: `radial-gradient(circle, ${palette.secondary} 0%, transparent 68%)`,
+                filter: 'blur(80px)',
               }}
-              className="pointer-events-none absolute inset-y-0 right-0 w-1/2 will-change-transform"
+              className="pointer-events-none absolute h-[48vmax] w-[48vmax] rounded-full will-change-transform"
             />
-            {/* Center Vertical Glowing Accent Seam */}
+
+            {/* Expanding Luminous Aperture Ring */}
             <motion.div
               aria-hidden="true"
-              initial={{ opacity: 0, scaleY: 0.2 }}
-              animate={{ opacity: [0, 1, 1, 0], scaleY: [0.2, 1, 1, 0.3] }}
+              initial={{ scale: 0.62, opacity: 0 }}
+              animate={{ scale: [0.62, 1.02, 1.48], opacity: [0, 0.55, 0] }}
               transition={{
                 duration: totalSec,
-                times: [0, 0.34, 0.66, 0.92],
-                ease: 'easeInOut',
+                times: [0, 0.44, 1],
+                ease: [0.16, 1, 0.3, 1],
               }}
               style={{
-                background: `linear-gradient(180deg, transparent 0%, ${palette.primary} 35%, #ffffff 50%, ${palette.secondary} 65%, transparent 100%)`,
-                boxShadow: `0 0 28px ${palette.primary}`,
+                border: `1px solid color-mix(in srgb, ${palette.primary} 55%, rgba(255,255,255,0.4))`,
+                boxShadow: `0 0 60px color-mix(in srgb, ${palette.primary} 32%, transparent), inset 0 0 40px color-mix(in srgb, ${palette.secondary} 20%, transparent)`,
               }}
-              className="pointer-events-none absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 will-change-transform"
+              className="pointer-events-none absolute h-[min(72vw,440px)] w-[min(72vw,440px)] rounded-full will-change-transform"
             />
-            {/* Crisp Centered Universe Reveal */}
+
+            {/* Horizontal Directional Light Filament */}
             <motion.div
-              initial={{ opacity: 0, scale: 0.92 }}
-              animate={{ opacity: [0, 0, 1, 1, 0], scale: [0.92, 0.95, 1, 1.03, 1.06] }}
+              aria-hidden="true"
+              initial={{
+                x: transitioningTo === 'batchify' ? '-45%' : '45%',
+                scaleX: 0.25,
+                opacity: 0,
+              }}
+              animate={{
+                x:
+                  transitioningTo === 'batchify'
+                    ? ['-45%', '0%', '45%']
+                    : ['45%', '0%', '-45%'],
+                scaleX: [0.25, 1, 0.35],
+                opacity: [0, 0.85, 0],
+              }}
               transition={{
                 duration: totalSec,
-                times: [0, 0.24, 0.38, 0.68, 0.9],
+                times: [0, 0.46, 0.94],
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              style={{
+                background: `linear-gradient(90deg, transparent 0%, ${palette.primary} 32%, rgba(255,255,255,0.92) 50%, ${palette.secondary} 68%, transparent 100%)`,
+              }}
+              className="pointer-events-none absolute h-[1.5px] w-[min(86vw,680px)] will-change-transform"
+            />
+
+            {/* Kinetic Spatial Wordmark Reveal */}
+            <motion.div
+              initial={{
+                opacity: 0,
+                scale: 0.94,
+                x: transitioningTo === 'batchify' ? -20 : 20,
+              }}
+              animate={{
+                opacity: [0, 1, 1, 0],
+                scale: [0.94, 1, 1.02, 1.05],
+                x:
+                  transitioningTo === 'batchify'
+                    ? [-20, 0, 2, 16]
+                    : [20, 0, -2, -16],
+              }}
+              transition={{
+                duration: totalSec,
+                times: [0, 0.28, 0.68, 0.96],
                 ease: [0.22, 1, 0.36, 1],
               }}
               className="relative z-10 flex flex-col items-center px-6 text-center will-change-transform"
             >
-              <p className="font-mono text-[11px] font-semibold tracking-[0.42em] text-white/80 uppercase">
-                {spec.eyebrow}
-              </p>
-              <div
-                className="mt-2 font-display font-black tracking-[0.2em] text-white"
+              <span
+                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1 font-mono text-[10px] font-semibold tracking-[0.34em] text-white/85 uppercase backdrop-blur-md"
                 style={{
-                  fontSize: 'clamp(2.2rem, 7vw, 4.8rem)',
-                  textShadow: `0 4px 28px rgba(0,0,0,0.9), 0 0 24px ${palette.glow}`,
+                  boxShadow: `0 0 24px color-mix(in srgb, ${palette.primary} 28%, transparent)`,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: palette.primary,
+                    boxShadow: `0 0 10px ${palette.primary}`,
+                  }}
+                />
+                {spec.eyebrow}
+              </span>
+
+              <div
+                className="mt-3 font-display font-black tracking-[0.18em] text-white"
+                style={{
+                  fontSize: 'clamp(2.2rem, 6.8vw, 4.6rem)',
+                  textShadow: `0 10px 36px rgba(0, 0, 0, 0.65), 0 0 32px ${palette.glow}`,
                 }}
               >
                 {spec.fullLabel}
               </div>
+
               <p
-                className="mt-2 font-mono text-[10px] font-semibold tracking-[0.3em] uppercase"
-                style={{ color: palette.primary }}
+                className="mt-2 font-mono text-[10.5px] font-medium tracking-[0.28em] uppercase"
+                style={{
+                  color: `color-mix(in srgb, ${palette.secondary} 75%, #ffffff)`,
+                }}
               >
                 {spec.subtitle}
               </p>
+
+              {/* Hairline progress filament */}
+              <div className="mt-5 h-[2px] w-28 overflow-hidden rounded-full bg-white/10">
+                <motion.div
+                  aria-hidden="true"
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{
+                    duration: totalSec * 0.72,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  style={{
+                    transformOrigin:
+                      transitioningTo === 'batchify' ? 'left center' : 'right center',
+                    background: `linear-gradient(90deg, ${palette.primary}, ${palette.secondary})`,
+                  }}
+                  className="h-full w-full will-change-transform"
+                />
+              </div>
             </motion.div>
           </motion.div>
         ) : renderStyle === 'blade' ? (

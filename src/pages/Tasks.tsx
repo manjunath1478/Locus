@@ -875,6 +875,21 @@ export default function TasksPage() {
               { value: 'title', label: 'Title A–Z' },
             ]}
           />
+          {searchQuery.trim() || showUrgentAll || sortOrder !== 'priority' ? (
+            <button
+              type="button"
+              data-testid="tasks-clear-filters-btn"
+              onClick={() => {
+                setSearchQuery('');
+                setShowUrgentAll(false);
+                setSortOrder('priority');
+              }}
+              className="inline-flex h-9 items-center gap-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Clear filters</span>
+            </button>
+          ) : null}
           <HeaderOverflowMenu
             label="Tasks actions"
             testId="tasks-overflow-menu"
@@ -987,7 +1002,11 @@ export default function TasksPage() {
                 >
                   {formError}
                 </p>
-              ) : null}
+              ) : (
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Saved to {activeWorkspaceName} · add a day or priority naturally if needed.
+                </p>
+              )}
             </div>
 
             <div className="md:col-span-2">

@@ -1,7 +1,7 @@
 import {CoursePace} from '@/components/batches/CoursePace';
 import {CourseArtwork} from '@/components/batches/CourseArtwork';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -882,9 +882,12 @@ export default function BatchesPage() {
             <button
               type="button"
               className="locus-accent-btn mt-4 inline-flex h-9 items-center rounded-locus-sm px-4 text-xs font-semibold"
-              onClick={() => setSearchQuery('')}
+              onClick={() => {
+                setSearchQuery('');
+                setStatusFilter('all');
+              }}
             >
-              Clear search
+              Reset all filters
             </button>
           </div>
         ) : statusFilter !== 'all' ? (
@@ -895,9 +898,12 @@ export default function BatchesPage() {
             <button
               type="button"
               className="locus-accent-btn mt-4 inline-flex h-9 items-center rounded-locus-sm px-4 text-xs font-semibold"
-              onClick={() => setStatusFilter('all')}
+              onClick={() => {
+                setSearchQuery('');
+                setStatusFilter('all');
+              }}
             >
-              View All Courses
+              Clear filters · View All Courses
             </button>
           </div>
         ) : (
@@ -909,7 +915,7 @@ export default function BatchesPage() {
               No courses in {activeWorkspace?.name ?? 'this workspace'} yet
             </h2>
             <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
-              Import a YouTube playlist or build a structured course syllabus from topics or PDFs.
+              Paste any YouTube study playlist for an instant distraction-free player, or build a custom syllabus.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -928,6 +934,12 @@ export default function BatchesPage() {
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Create Course</span>
               </button>
+              <Link
+                to="/focus"
+                className="inline-flex h-9 items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <span>Open Focus Sanctuary</span>
+              </Link>
             </div>
           </div>
         )}

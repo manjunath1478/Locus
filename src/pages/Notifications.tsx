@@ -136,6 +136,32 @@ export function NotificationsPage() {
               ? 'You have no unread notifications right now.'
               : 'System alerts, study reminders, and sync updates will appear here.'}
           </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            {filter === 'unread' && items.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                className="locus-accent-btn inline-flex min-h-[34px] items-center rounded-full px-4 text-xs font-semibold"
+              >
+                Show all notifications
+              </button>
+            ) : (
+              <>
+                <Link
+                  to="/"
+                  className="locus-accent-btn inline-flex min-h-[34px] items-center rounded-full px-4 text-xs font-semibold"
+                >
+                  Return to Dashboard
+                </Link>
+                <Link
+                  to="/focus"
+                  className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-4 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                >
+                  Start Focus Sprint
+                </Link>
+              </>
+            )}
+          </div>
         </GlassCard>
       ) : (
         <GlassCard padding="sm" className="divide-y divide-[var(--border-subtle)]">

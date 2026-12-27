@@ -918,6 +918,14 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           pose={avatarPose}
           engine={engine}
           caption={streamPreview || latestAssistant?.content || ''}
+          liveSteps={liveSteps.length > 0 ? liveSteps : latestAssistant?.steps}
+          onUndoLast={
+            latestAssistant?.undoAction && !latestAssistant.undoAction.undone
+              ? () => {
+                  void latestAssistant.undoAction?.onUndo();
+                }
+              : undefined
+          }
           send={(value) => void sendRef.current(value, { fromVoice: true })}
           interrupt={() => {
             stopAllAudioAndListening();

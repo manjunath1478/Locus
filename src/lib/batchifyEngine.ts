@@ -855,6 +855,7 @@ export interface OrderableVideo {
   last_watched_sec: number;
   is_completed: boolean;
   skipped?: boolean;
+  updated_at?: string | null;
 }
 
 /**
@@ -909,8 +910,22 @@ export function resolveResumeVideo<T extends OrderableVideo>(
 ): T | null {
   if (orderedVideos.length === 0) return null;
   const active = orderedVideos.filter((v) => !v.skipped);
+  const inProgress = active.filter((v) => !v.is_completed && v.last_watched_sec > 0);
+  if (inProgress.length > 0) {
+    // Pick the most recently watched in-progress lecture; preserve canonical order when timestamps tie or are absent.
+    let best = inProgress[0]!;
+    let bestTs = best.updated_at ? Date.parse(best.updated_at) || 0 : 0;
+    for (let i = 1; i < inProgress.length; i += 1) {
+      const candidate = inProgress[i]!;
+      const ts = candidate.updated_at ? Date.parse(candidate.updated_at) || 0 : 0;
+      if (ts > bestTs) {
+        best = candidate;
+        bestTs = ts;
+      }
+    }
+    return best;
+  }
   return (
-    active.find((v) => !v.is_completed && v.last_watched_sec > 0) ??
     active.find((v) => !v.is_completed) ??
     active[0] ??
     orderedVideos[0] ??

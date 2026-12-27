@@ -561,11 +561,24 @@ export default function BatchPlayerPage({
       currentVideo,
       resolvedHtml5Url,
     );
+    const playerState = usePlayerStore.getState();
     const sameTrackLoaded =
-      usePlayerStore.getState().activeTrack?.videoId === currentVideo.id &&
-      usePlayerStore.getState().activeTrack?.batchId === currentBatch.id;
+      playerState.activeTrack?.videoId === currentVideo.id &&
+      playerState.activeTrack?.batchId === currentBatch.id;
 
     if (sameTrackLoaded && effectiveTimestampSec === undefined) {
+      // When returning to the same lecture after navigating away, ensure a remounted engine
+      // still receives its saved resume position instead of starting at 0:00.
+      const resumeSec = Math.max(
+        currentVideo.last_watched_sec || 0,
+        playerState.currentTime || 0,
+      );
+      if (!playerState.isPlaying && resumeSec > 0 && playerState.pendingSeekSec === null) {
+        usePlayerStore.setState({
+          currentTime: resumeSec,
+          pendingSeekSec: resumeSec,
+        });
+      }
       return;
     }
 
@@ -2308,6 +2321,7 @@ export default function BatchPlayerPage({
                     <AppleCheckbox
                       size="sm"
                       checked={autoAdvanceUpNext}
+                      strikethrough={false}
                       onChange={(checked) => setAutoAdvanceUpNext(checked)}
                       label="Auto-Advance"
                     />

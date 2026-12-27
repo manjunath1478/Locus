@@ -63,20 +63,35 @@ function RootErrorFallback({ error }: ErrorComponentProps) {
   const message =
     error instanceof Error && error.message
       ? error.message
-      : 'An unexpected error occurred while rendering this view.';
+      : 'An unexpected hiccup interrupted this view.';
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
   return (
     <main className="flex min-h-dvh w-full items-center justify-center bg-[var(--bg-canvas)] px-6 text-[var(--text-primary)]">
       <div className="glass-card max-w-md rounded-locus-lg p-7 text-center">
-        <h1 className="font-display text-2xl font-semibold">Something went wrong</h1>
-        <p className="mt-2 text-sm text-[var(--text-muted)]">{message}</p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="locus-accent-btn mt-5 inline-flex min-h-[44px] items-center justify-center rounded-locus-sm px-5 py-2.5 text-sm font-semibold"
-        >
-          Reload LOCUS
-        </button>
+        <h1 className="font-display text-2xl font-semibold">
+          {isOffline ? 'You’re offline right now' : 'This view hit a snag'}
+        </h1>
+        <p className="mt-2 text-sm text-[var(--text-secondary)]">
+          Your notes, courses, and streak are safely stored locally on this device. Reload to pick
+          right back up, or jump to your Dashboard.
+        </p>
+        <p className="mt-2 line-clamp-2 font-mono text-xs text-[var(--text-muted)]">{message}</p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="locus-accent-btn inline-flex min-h-[44px] items-center justify-center rounded-locus-sm px-5 py-2.5 text-sm font-semibold"
+          >
+            Reload LOCUS
+          </button>
+          <a
+            href="/"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-border)]"
+          >
+            Go to Dashboard
+          </a>
+        </div>
       </div>
     </main>
   );

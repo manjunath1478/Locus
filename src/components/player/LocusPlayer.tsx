@@ -2331,14 +2331,14 @@ function LocusPlayerStage({
           {endScreenVisible ? (
             <div
               data-testid="locus-end-overlay"
-              className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/85 p-5 text-center backdrop-blur-xl sm:p-6"
+              className="absolute inset-0 z-30 flex flex-col items-center justify-center overflow-y-auto bg-black/88 px-3 pt-3 pb-12 text-center backdrop-blur-xl sm:p-6 sm:pb-14"
             >
-              <span className="font-mono text-[11px] font-semibold tracking-widest text-[var(--accent-primary)] uppercase">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-300 uppercase sm:text-[11px]">
                 {autoAdvanceTarget?.kind === 'course'
-                  ? 'Course Complete · Up Next Course'
-                  : 'Lecture Complete'}
+                  ? '✦ Course Complete · Mastery Unlocked'
+                  : '✦ Lecture Complete · +30 XP · Curiosity & Mastery ↑'}
               </span>
-              <h3 className="mt-2 max-w-lg font-display text-lg font-semibold text-white sm:text-2xl">
+              <h3 className="mt-1.5 line-clamp-2 max-w-lg font-display text-sm leading-snug font-semibold text-white sm:mt-2 sm:text-2xl">
                 {autoAdvanceTarget
                   ? `Up Next: ${autoAdvanceTarget.title}`
                   : nextVideo
@@ -2346,19 +2346,19 @@ function LocusPlayerStage({
                     : video.title}
               </h3>
               {autoAdvanceTarget?.subtitle ? (
-                <p className="mt-1 max-w-md text-xs text-white/75">
+                <p className="mt-0.5 line-clamp-1 max-w-md text-[11px] text-white/75 sm:mt-1 sm:text-xs">
                   {autoAdvanceTarget.subtitle}
                 </p>
               ) : null}
               {autoAdvanceSecondsLeft !== null ? (
                 <p
                   data-testid="auto-advance-countdown"
-                  className="mt-2 font-mono text-xs font-medium text-white/85 tabular-nums"
+                  className="mt-1 font-mono text-[11px] font-medium text-white/85 tabular-nums sm:mt-2 sm:text-xs"
                 >
                   Starting in {autoAdvanceSecondsLeft}s…
                 </p>
               ) : null}
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+              <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 sm:mt-5 sm:gap-3">
                 {autoAdvanceTarget && onAutoAdvanceNow ? (
                   <>
                     <button

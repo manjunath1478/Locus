@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
@@ -97,6 +97,24 @@ export function AIMessageCard({
   const [speaking, setSpeaking] = useState(false);
   const [retryModelOpen, setRetryModelOpen] = useState(false);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const [streamStageIdx, setStreamStageIdx] = useState(0);
+
+  const STREAM_STAGES = [
+    'Reading your study context…',
+    'Structuring explanation…',
+    'Drafting response…',
+  ] as const;
+
+  useEffect(() => {
+    if (!(isStreaming && !isThinking && !content)) {
+      setStreamStageIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setStreamStageIdx((prev) => (prev + 1) % STREAM_STAGES.length);
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [isStreaming, isThinking, content]);
 
   const detectedArtifact =
     role === 'assistant' && !isStreaming ? extractMessageArtifact(content) : null;
@@ -277,9 +295,29 @@ export function AIMessageCard({
           />
         </div>
       ) : isStreaming && !isThinking ? (
-        <div className="inline-flex items-center gap-2 py-1 text-xs font-medium text-[var(--text-muted)]">
-          <Sparkles size={13} className="animate-pulse text-[var(--accent-primary)]" aria-hidden="true" />
-          <span className="animate-pulse">✦ Writing…</span>
+        <div className="space-y-2.5 py-1.5" role="status" aria-live="polite">
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+            <Sparkles size={13} className="animate-pulse text-[var(--accent-primary)]" aria-hidden="true" />
+            <span>{STREAM_STAGES[streamStageIdx]}</span>
+          </div>
+          <div className="space-y-1.5 max-w-md" aria-hidden="true">
+            <div className="h-2 w-4/5 animate-pulse rounded-full bg-[var(--border-subtle)]" />
+            <div className="h-2 w-3/5 animate-pulse rounded-full bg-[var(--border-subtle)]" />
+          </div>
+        </div>
+      ) : !isStreaming && thinking ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-locus-sm border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-[var(--text-secondary)]">
+          <span>The model used its full reasoning budget without outputting a final answer.</span>
+          {onRegenerate && (
+            <button
+              type="button"
+              onClick={() => onRegenerate()}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+            >
+              <RotateCcw size={11} aria-hidden="true" />
+              Retry
+            </button>
+          )}
         </div>
       ) : null}
 
@@ -324,7 +362,7 @@ export function AIMessageCard({
       )}
 
       {/* Clean Gemini-Style Subtle Single-Row Action Bar */}
-      {!isStreaming && content && (
+      {!isStreaming && (content || thinking) && (
         <div
           data-testid="ai-message-actions"
           className="mt-2.5 flex flex-wrap items-center gap-1 text-[11.5px] text-[var(--text-muted)]"

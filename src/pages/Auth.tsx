@@ -379,6 +379,10 @@ export function AuthPage() {
                     <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
                 </FlowButton>
+
+                <p className="pt-1 text-center text-[11px] leading-relaxed text-[#8E8A82]">
+                  Offline-first by design: your notes stay on this device until you sign in to sync. By continuing, you agree to LOCUS Terms &amp; Privacy.
+                </p>
               </form>
 
               <p className="mt-6 text-center text-xs text-[#9C9890]">

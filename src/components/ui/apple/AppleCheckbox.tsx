@@ -11,6 +11,7 @@ export interface AppleCheckboxProps {
   description?: ReactNode;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  strikethrough?: boolean;
   className?: string;
   testId?: string;
 }
@@ -26,6 +27,7 @@ export function AppleCheckbox({
   description,
   disabled = false,
   size = 'md',
+  strikethrough = true,
   className,
   testId,
 }: AppleCheckboxProps) {
@@ -103,7 +105,7 @@ export function AppleCheckbox({
         <span
           className={cn(
             'block text-sm font-medium text-[var(--text-primary)]',
-            checked && 'line-through opacity-65',
+            checked && strikethrough && 'line-through opacity-65',
           )}
         >
           {label}

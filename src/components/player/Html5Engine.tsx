@@ -52,6 +52,8 @@ export const Html5Engine = memo(function Html5Engine({
   const commandQueueRef = useRef(createPlayerCommandQueue());
   const completedSentRef = useRef(false);
   const lastSavedSecRef = useRef(0);
+  const initialWatchedSecRef = useRef(Math.max(0, initialWatchedSec));
+  initialWatchedSecRef.current = Math.max(0, initialWatchedSec);
   const watchedSecRef = useRef(Math.max(0, initialWatchedSec));
   const prevTickSecRef = useRef<number | null>(null);
   const durationReportedRef = useRef(0);
@@ -161,7 +163,7 @@ export const Html5Engine = memo(function Html5Engine({
     queue.reset();
     completedSentRef.current = false;
     lastSavedSecRef.current = 0;
-    watchedSecRef.current = Math.max(0, initialWatchedSec);
+    watchedSecRef.current = Math.max(0, initialWatchedSecRef.current);
     prevTickSecRef.current = null;
     durationReportedRef.current = 0;
 
@@ -367,7 +369,7 @@ export const Html5Engine = memo(function Html5Engine({
       });
       latest.registerEngine(null);
     };
-  }, [src, initialWatchedSec, isHls]);
+  }, [src, isHls]);
 
   const handleLoadedMetadata = (e: SyntheticEvent<HTMLVideoElement>) => {
     const el = e.currentTarget;

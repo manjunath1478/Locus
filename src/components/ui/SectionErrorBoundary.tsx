@@ -57,6 +57,29 @@ export class SectionErrorBoundary extends Component<
       return this.props.children;
     }
 
+    const lower = this.state.errorMessage.toLowerCase();
+    const isOffline =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      lower.includes('network') ||
+      lower.includes('failed to fetch');
+    const isStaleChunk =
+      lower.includes('unable to preload css') ||
+      lower.includes('dynamically imported module') ||
+      lower.includes('chunkloaderror') ||
+      lower.includes('loading chunk');
+
+    const title = isOffline
+      ? 'You look offline right now'
+      : isStaleChunk
+        ? 'A fresh update is ready'
+        : `Couldn't load ${this.props.sectionName || 'this section'}`;
+
+    const guidance = isOffline
+      ? 'Your study progress is safely saved on this device. Reconnect and tap retry when ready.'
+      : isStaleChunk
+        ? 'LOCUS updated in the background — a quick reload brings everything back in sync.'
+        : 'Your local notes and progress are safe. Reload this section or jump back to Dashboard.';
+
     return (
       <div
         role="alert"
@@ -70,24 +93,32 @@ export class SectionErrorBoundary extends Component<
           <AlertTriangle size={18} aria-hidden="true" />
         </div>
         <div className="space-y-1">
-          <p className="text-sm font-semibold text-[var(--text-primary)]">
-            Something went wrong
-            {this.props.sectionName ? ` in ${this.props.sectionName}` : ''}
-          </p>
-          {this.state.errorMessage && (
-            <p className="line-clamp-2 text-xs text-[var(--text-muted)]">
+          <p className="text-sm font-semibold text-[var(--text-primary)]">{title}</p>
+          <p className="text-xs text-[var(--text-secondary)]">{guidance}</p>
+          {this.state.errorMessage && !isOffline && !isStaleChunk && (
+            <p className="line-clamp-2 font-mono text-[11px] text-[var(--text-muted)]">
               {this.state.errorMessage}
             </p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={this.handleReloadSection}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-border)] hover:text-[var(--accent-primary)]"
-        >
-          <RotateCcw size={12} aria-hidden="true" />
-          Reload this section
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={this.handleReloadSection}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-border)] hover:text-[var(--accent-primary)]"
+          >
+            <RotateCcw size={12} aria-hidden="true" />
+            {isStaleChunk ? 'Reload to update' : 'Reload this section'}
+          </button>
+          {!this.props.compact && (
+            <a
+              href="/"
+              className="inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+            >
+              Back to Dashboard
+            </a>
+          )}
+        </div>
       </div>
     );
   }

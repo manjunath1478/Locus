@@ -27,6 +27,7 @@ import {
   Plus,
   RotateCcw,
   Youtube,
+  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import studyRoomImage from '@/assets/images/hero_locus_cinema_1795871751912.jpg';
@@ -66,6 +67,7 @@ import { useUniverseStore } from '@/stores/useUniverseStore';
 import { useVideoScreenshotsStore } from '@/stores/useVideoScreenshotsStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { FlowButton } from '@/components/ui/FlowButton';
+import { triggerTactileFeedback } from '@/lib/tactileFeedback';
 import { playThemeSfx } from '@/theme/sfx';
 
 const DASHBOARD_TIMER_PRESETS: ReadonlyArray<{
@@ -149,6 +151,10 @@ export default function DashboardPage() {
   const [savingQuickTask, setSavingQuickTask] = useState(false);
   const organizer = useOrganizer(quickTaskTitle);
   const [justCompletedTaskId, setJustCompletedTaskId] = useState<string | null>(null);
+  const [calmMode, setCalmMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('locus:dashboard_calm_mode_v1') === '1';
+  });
   const [customTimerDraft, setCustomTimerDraft] = useState<string>(
     String(pomoCustomDurationMins),
   );
@@ -164,6 +170,10 @@ export default function DashboardPage() {
 
   const streak = useMemo(() => computeGlobalStreak(focusSessions), [focusSessions]);
   const retentionStreak = useRetentionStore((s) => s.currentStreak);
+  const dailyActionsCount = useRetentionStore((s) => s.dailyActionsCount);
+  const dailyQuests = useRetentionStore((s) => s.dailyQuests);
+  const claimMicroWin = useRetentionStore((s) => s.claimMicroWin);
+  const openDailyQuestsCount = dailyQuests.filter((q) => !q.completed).length;
 
   // Top open tasks (showing top 3 in Row 1)
   const allTasks = useMemo(
@@ -506,15 +516,38 @@ export default function DashboardPage() {
         ) : null}
       </AnimatePresence>
 
-      <ContextualQuoteStrip photo={studyRoomImage}/>
+      {!calmMode ? <ContextualQuoteStrip photo={studyRoomImage} /> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="truncate text-xs font-medium tabular-nums text-[var(--text-secondary)]">
           ✦ Momentum · {retentionStreak} day streak · {dueRevisionCount} reviews due · {openTasks.length} open tasks
         </p>
+        <button
+          type="button"
+          data-testid="dashboard-calm-toggle"
+          aria-pressed={calmMode}
+          onClick={() => {
+            setCalmMode((prev) => {
+              const next = !prev;
+              if (typeof window !== 'undefined') {
+                window.localStorage.setItem('locus:dashboard_calm_mode_v1', next ? '1' : '0');
+              }
+              return next;
+            });
+            triggerTactileFeedback('tap');
+          }}
+          className={cn(
+            'inline-flex min-h-[28px] items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition',
+            calmMode
+              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+          )}
+        >
+          {calmMode ? 'Calm View · Show All' : 'Calm View'}
+        </button>
       </div>
 
-      <RetentionShowcaseCard />
-      <MitTrifectaCard />
+      <RetentionShowcaseCard dueRevisions={dueRevisionCount} openTasks={openTasks.length} />
+      {!calmMode ? <MitTrifectaCard /> : null}
 
       {/* Continue Where You Left Off Card — 1-Tap Re-entry into Flow */}
       <AppleCard
@@ -547,10 +580,22 @@ export default function DashboardPage() {
                 </span>
               )}
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-semibold text-[var(--accent-primary)]">
-                  Continue Where You Left Off
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+                  <span>Continue Where You Left Off</span>
+                  {openDailyQuestsCount > 0 ? (
+                    <span className="font-normal text-[var(--text-muted)]">
+                      · {openDailyQuestsCount} {openDailyQuestsCount === 1 ? 'quest' : 'quests'} open today
+                    </span>
+                  ) : null}
                 </div>
-                <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                <div
+                  title={
+                    continueHeroVideo
+                      ? cleanYouTubeTitle(continueHeroVideo.title)
+                      : cleanYouTubeTitle(continueHeroEntry.title)
+                  }
+                  className="line-clamp-2 text-sm leading-snug font-semibold text-[var(--text-primary)]"
+                >
                   {continueHeroVideo
                     ? `Resume ${cleanYouTubeTitle(continueHeroVideo.title)}`
                     : cleanYouTubeTitle(continueHeroEntry.title)}
@@ -560,24 +605,49 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
-            <FlowButton
-              variant="accent"
-              size="sm"
-              data-testid="dashboard-continue-launch-btn"
-              onClick={() => handleOpenLearningEntry(continueHeroEntry)}
-              className="min-h-[44px] sm:min-h-[36px] shrink-0"
-              leadingIcon={<Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />}
-            >
-              {continueHeroEntry.kind === 'lecture' && (continueHeroEntry.resumeSec ?? 0) > 0
-                ? `Resume · ${formatTimestamp(continueHeroEntry.resumeSec ?? 0)}`
-                : continueHeroEntry.actionLabel}
-            </FlowButton>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {dailyActionsCount === 0 ? (
+                <FlowButton
+                  variant="ghost"
+                  size="sm"
+                  data-testid="dashboard-micro-win-btn"
+                  onClick={() => {
+                    const res = claimMicroWin('5m Streak Saver');
+                    triggerTactileFeedback('success');
+                    pushSmartToast(
+                      `Streak locked (${res.streakLocked}d) · Micro-win logged (+${res.xpEarned} XP)`,
+                    );
+                  }}
+                  className="min-h-[44px] sm:min-h-[36px] shrink-0 border border-[var(--border-subtle)]"
+                  leadingIcon={<Zap className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />}
+                >
+                  5m Streak Saver
+                </FlowButton>
+              ) : null}
+              <FlowButton
+                variant="accent"
+                size="sm"
+                data-testid="dashboard-continue-launch-btn"
+                onClick={() => handleOpenLearningEntry(continueHeroEntry)}
+                className="min-h-[44px] sm:min-h-[36px] shrink-0"
+                leadingIcon={<Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />}
+              >
+                {continueHeroEntry.kind === 'lecture' && (continueHeroEntry.resumeSec ?? 0) > 0
+                  ? `Resume · ${formatTimestamp(continueHeroEntry.resumeSec ?? 0)}`
+                  : continueHeroEntry.actionLabel}
+              </FlowButton>
+            </div>
           </>
         ) : (
           <div className="flex w-full flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-[11px] font-semibold text-[var(--accent-primary)]">
-                Continue Where You Left Off
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+                <span>Continue Where You Left Off</span>
+                {openDailyQuestsCount > 0 ? (
+                  <span className="font-normal text-[var(--text-muted)]">
+                    · {openDailyQuestsCount} {openDailyQuestsCount === 1 ? 'quest' : 'quests'} open today
+                  </span>
+                ) : null}
               </div>
               <div className="text-sm font-semibold text-[var(--text-primary)]">
                 {dueRevisionCount > 0
@@ -585,19 +655,41 @@ export default function DashboardPage() {
                   : 'Ready for a fresh deep-focus sprint'}
               </div>
             </div>
-            <FlowButton
-              variant="accent"
-              size="sm"
-              onClick={() => void navigate({ to: dueRevisionCount > 0 ? '/revision' : '/focus' })}
-              className="min-h-[44px] sm:min-h-[36px] shrink-0"
-              leadingIcon={<Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />}
-            >
-              {dueRevisionCount > 0 ? 'Start Revision' : 'Start Focus'}
-            </FlowButton>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {dailyActionsCount === 0 ? (
+                <FlowButton
+                  variant="ghost"
+                  size="sm"
+                  data-testid="dashboard-micro-win-btn"
+                  onClick={() => {
+                    const res = claimMicroWin('5m Streak Saver');
+                    triggerTactileFeedback('success');
+                    pushSmartToast(
+                      `Streak locked (${res.streakLocked}d) · Micro-win logged (+${res.xpEarned} XP)`,
+                    );
+                  }}
+                  className="min-h-[44px] sm:min-h-[36px] shrink-0 border border-[var(--border-subtle)]"
+                  leadingIcon={<Zap className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />}
+                >
+                  5m Streak Saver
+                </FlowButton>
+              ) : null}
+              <FlowButton
+                variant="accent"
+                size="sm"
+                onClick={() => void navigate({ to: dueRevisionCount > 0 ? '/revision' : '/focus' })}
+                className="min-h-[44px] sm:min-h-[36px] shrink-0"
+                leadingIcon={<Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />}
+              >
+                {dueRevisionCount > 0 ? 'Start Revision' : 'Start Focus'}
+              </FlowButton>
+            </div>
           </div>
         )}
       </AppleCard>
 
+      {!calmMode ? (
+        <>
       <RevisionRadarCard/>
       <div
         data-testid="studyvibe-bento-grid"
@@ -989,6 +1081,8 @@ export default function DashboardPage() {
         minutes={streak.todayMinutes}
         days={retentionStreak}
       />
+        </>
+      ) : null}
     </div>
   );
 }

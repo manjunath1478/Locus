@@ -119,14 +119,14 @@ export function TopHud({
         data-radius-exempt="topbar"
         data-mobile-hidden={mobileHidden ? 'true' : 'false'}
         initial={{ y: 0 }}
-        animate={{ y: mobileHidden ? -100 : 0 }}
+        animate={{ y: mobileHidden ? -64 : 0 }}
         transition={{
           type: 'spring',
-          stiffness: 400,
-          damping: mobileHidden ? 26 : 22,
+          stiffness: 420,
+          damping: mobileHidden ? 28 : 24,
         }}
         className={cn(
-          'sticky top-0 z-40 min-h-12 w-full shrink-0 border-b border-[var(--border-subtle)]',
+          'sticky top-0 z-40 h-12 w-full shrink-0 border-b border-[var(--border-subtle)]',
           scrolled ? 'shadow-sm' : '',
         )}
       >
@@ -140,10 +140,10 @@ export function TopHud({
           )}
         />
 
-        {/* 3-Zone macOS Menu Bar (48px / h-12) */}
+        {/* Single-Row 3-Zone Top Bar (48px / h-12 on both mobile & desktop) */}
         <div
           data-testid="top-hud-grid"
-          className="flex h-12 w-full items-center justify-between gap-2 px-2.5 sm:px-4 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-3"
+          className="flex h-12 w-full items-center justify-between gap-1.5 px-2 sm:gap-2 sm:px-4 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-3"
         >
           {/* Left Zone: Sidebar Toggle + Single LOCUS Brand + Universe Segmented Switcher */}
           <div className="flex min-w-0 shrink-0 items-center gap-1.5 justify-self-start sm:gap-2">
@@ -197,7 +197,7 @@ export function TopHud({
                 data-testid="universe-tab-studyvibe"
                 onClick={() => handleSelectUniverse('studyvibe')}
                 className={cn(
-                  'relative inline-flex h-7 items-center rounded-full px-2 text-[11px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3 sm:text-[11.5px]',
+                  'relative inline-flex h-7 items-center rounded-full px-1.5 text-[10.5px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3 sm:text-[11.5px]',
                   !inBatchify
                     ? 'font-semibold text-[var(--accent-primary)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_25%,transparent)]'
                     : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-pill-active)]',
@@ -220,7 +220,7 @@ export function TopHud({
                 data-testid="universe-tab-batchify"
                 onClick={() => handleSelectUniverse('batchify')}
                 className={cn(
-                  'relative inline-flex h-7 items-center rounded-full px-2 text-[11px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3 sm:text-[11.5px]',
+                  'relative inline-flex h-7 items-center rounded-full px-1.5 text-[10.5px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3 sm:text-[11.5px]',
                   inBatchify
                     ? 'font-semibold text-[var(--accent-primary)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_25%,transparent)]'
                     : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-pill-active)]',
@@ -239,13 +239,13 @@ export function TopHud({
             </div>
           </div>
 
-          {/* Center Zone: Focus Timer + Music Now Playing Live Pill */}
-          <div className="hidden min-w-0 items-center justify-center justify-self-center md:flex">
+          {/* Center Zone: Unified Focus Timer + Music Pill (Single-Row on Mobile & Desktop) */}
+          <div className="flex min-w-0 items-center justify-center md:justify-self-center">
             <TopHudDynamicIslands />
           </div>
 
-          {/* Right Zone: Search -> Date · Time -> Control Center -> Streak -> Avatar */}
-          <div className="flex shrink-0 items-center gap-1.5 justify-self-end sm:gap-2">
+          {/* Right Zone: Lumi -> Search (sm+) -> Date · Time (lg+) -> Sync (sm+) -> Control Center -> Streak -> Avatar */}
+          <div className="flex shrink-0 items-center gap-1 justify-self-end sm:gap-2">
 
             <LumiPet />
             {/* 1. Minimalist macOS Spotlight Icon Button */}
@@ -255,7 +255,7 @@ export function TopHud({
               onClick={onOpenCommandPalette}
               aria-label="Search (⌘K)"
               title="Search (⌘K)"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 text-[var(--text-secondary)] transition-all duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] active:scale-[0.92] focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/20"
+              className="hidden h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 text-[var(--text-secondary)] transition-all duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] active:scale-[0.92] focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/20 sm:inline-flex"
             >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </button>
@@ -266,7 +266,9 @@ export function TopHud({
             </div>
 
             {/* 3. Control Center & Sync Status Pill */}
-            <TopHudSyncPill />
+            <div className="hidden sm:flex">
+              <TopHudSyncPill />
+            </div>
             <TopHudControlCenter />
 
             {/* 4. Standalone Streak Pill */}
@@ -277,14 +279,6 @@ export function TopHud({
             {/* 5. Far-Right Profile Avatar (clean circle, zero partial wedge) */}
             <TopHudUserMenu />
           </div>
-        </div>
-
-        {/* Mobile Dynamic Island Sub-Bar: Live Focus Timer + Music Controls */}
-        <div
-          data-testid="mobile-top-hud-islands"
-          className="flex w-full items-center justify-center border-t border-[var(--border-subtle)]/50 px-2.5 py-1.5 md:hidden"
-        >
-          <TopHudDynamicIslands />
         </div>
       </motion.header>
     </>

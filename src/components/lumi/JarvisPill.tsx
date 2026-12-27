@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from '@tanstack/react-router';
-import { pushLumiActionToast } from '@/components/lumi/LumiActionToast';
+import { pushSmartToast } from '@/components/ui/SmartToast';
 import { createExecutionContext, executeLumiActions } from '@/lib/lumi/actionRegistry';
 import { parseTier1Command } from '@/lib/lumi/commandEngine';
 import { queueRequest } from '@/lib/lumi/commandRegistry';
@@ -59,11 +59,9 @@ export function JarvisPill() {
       const msg = failed ? failed.detail || 'Could not complete' : parsed.displayReply;
       show(msg);
       if (report.mutatedSummary && report.undoAll) {
-        pushLumiActionToast({
-          message: report.mutatedSummary,
-          viewRoute: report.viewRoute,
-          highlightId: report.highlightId,
-          onUndo: report.undoAll,
+        pushSmartToast(report.mutatedSummary, 'success', {
+          actionLabel: 'Undo',
+          onAction: () => void report.undoAll?.(),
         });
       }
       if (!failed && autoSpeakReplies) {

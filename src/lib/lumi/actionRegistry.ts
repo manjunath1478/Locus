@@ -190,6 +190,8 @@ const VALID_ROUTE_MAP: Record<string, string> = {
   quizzes: '/tools?tool=quizzes',
   settings: '/settings',
   '/settings': '/settings',
+  notifications: '/notifications',
+  '/notifications': '/notifications',
   standby: '/standby',
   '/standby': '/standby',
 };

@@ -69,10 +69,69 @@ function extractBalancedJson(raw: string): Record<string, unknown> | null {
 }
 
 /**
+ * Parses loose JS/JSON object literals like `{title: "Watch a movie", date: "2026-12-27"}`
+ * that LLMs occasionally emit inside function-call syntax `planner.createBlock({...})`.
+ */
+function parseLooseObjectLiteral(rawObj: string): Record<string, unknown> {
+  const trimmed = rawObj.trim();
+  if (!trimmed || trimmed === '{}') return {};
+  try {
+    const direct = JSON.parse(trimmed);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return direct as Record<string, unknown>;
+    }
+  } catch {
+    // Quote unquoted keys & convert single-quoted strings
+  }
+  try {
+    const normalized = trimmed
+      .replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g, '$1"$2":')
+      .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"')
+      .replace(/,\s*}/g, '}');
+    const parsed = JSON.parse(normalized);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // ignore malformed object literal
+  }
+  return {};
+}
+
+/**
+ * Fallback extractor for LLMs that emit raw function-call syntax such as:
+ * `planner.createBlock({title: "Watch a movie", date: "2026-12-27", startTime: "19:00", endTime: "21:00"})`
+ * Extracts valid LOCUS actions AND returns the remaining natural prose with code stripped.
+ */
+function extractFunctionCallActions(raw: string): {
+  actions: PlannedLumiAction[];
+  cleanedText: string;
+} {
+  const validIds = new Set(listAvailableActionIds());
+  const actions: PlannedLumiAction[] = [];
+  const callRe = /\b([a-z]+\.[a-zA-Z]+)\s*\(\s*(\{[\s\S]*?\})?\s*\)/g;
+  let cleanedText = raw;
+  let match: RegExpExecArray | null;
+  while ((match = callRe.exec(raw)) !== null) {
+    const actionId = match[1]?.trim() ?? '';
+    if (!validIds.has(actionId)) continue;
+    const params = match[2] ? parseLooseObjectLiteral(match[2]) : {};
+    actions.push({ actionId, params });
+    cleanedText = cleanedText.replace(match[0], '');
+  }
+  cleanedText = cleanedText
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return { actions, cleanedText };
+}
+
+/**
  * Resilient Lumi Tier 2 response parser:
  * 1. Attempts balanced-brace JSON extraction (handling fences / prose).
- * 2. Uses structured `reply`, `ttsText`, `actions` if valid JSON is present.
- * 3. If no JSON exists (or parsing fails), silently returns `{ reply: cleanText, ttsText: cleanText, actions: [] }`
+ * 2. Falls back to extracting raw function-call syntax `action.id({...})` so Lumi executes it
+ *    instead of speaking raw code aloud.
+ * 3. If no actions exist, silently returns `{ reply: cleanText, ttsText: cleanText, actions: [] }`
  *    and NEVER throws "Missing JSON object or array".
  */
 export function parseLumiResponse(
@@ -119,6 +178,19 @@ export function parseLumiResponse(
     };
   }
 
+  // Fallback: detect and execute raw function-call syntax (e.g. planner.createBlock({...}))
+  const fnExtracted = extractFunctionCallActions(trimmed);
+  if (fnExtracted.actions.length > 0) {
+    const fallbackReply =
+      fnExtracted.cleanedText || 'Done — I have executed that for you.';
+    const reply = voiceMode ? sanitizeForSpeech(fallbackReply) : fallbackReply;
+    return {
+      reply,
+      ttsText: toPhoneticTtsText(sanitizeForSpeech(reply), lang),
+      actions: fnExtracted.actions,
+    };
+  }
+
   // Graceful non-JSON fallback: return natural text cleanly with zero errors
   const cleanText = voiceMode ? sanitizeForSpeech(trimmed) : trimmed;
   return {
@@ -140,7 +212,12 @@ function buildCompactContext(owner: string) {
       doneToday: (habitState.logsByHabitId[h.id] ?? []).includes(today),
     }));
 
+  const now = new Date();
+  const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
   return {
+    todayDate: today,
+    currentTime,
     route: full.currentRoute,
     activeCodeFile: full.activeCodeFile,
     code: full.currentRoute.includes('code')
@@ -187,11 +264,12 @@ function buildTier2SystemPrompt(
     'Reason at full depth and never sacrifice factual accuracy for language.',
     langRule,
     'Use the rolling conversation history to resolve follow-ups like "make it 90 minutes instead", "add a note for this lecture", or "why?".',
-    'NEVER fabricate execution or claim an action succeeded unless you emit it in "actions" so LOCUS executes and verifies it.',
-    'NEVER include the word "EXECUTED" or robotic status prefixes.',
+    'NEVER fabricate execution, promise "let me create it", or claim an action succeeded unless you emit it inside the JSON "actions" array in THIS SAME response so LOCUS actually executes and verifies it.',
+    'NEVER output raw function-call syntax like planner.createBlock({...}) in prose, and NEVER include the word "EXECUTED" or robotic status prefixes.',
+    'When performing ANY app action (creating tasks/blocks/notes/habits/flashcards, navigating, controlling timer/player/settings), ALWAYS return strictly valid JSON: {"reply":"1-2 concise natural sentences","ttsText":"phonetic script for speech","spokenFallback":"optional Romanized fallback","actions":[{"actionId":"...","params":{}}]}. Always use todayDate from Live Screen Context for "today" (never guess old years like 2026-01-01).',
     voiceMode
-      ? 'Voice mode is active: keep "reply" to 1-2 short natural spoken sentences with ZERO Markdown.'
-      : 'When acting on the app, emit JSON: {"reply":"1-2 concise sentences","ttsText":"phonetic script for speech","spokenFallback":"optional Romanized fallback","actions":[{"actionId":"...","params":{}}]}. For pure study Q&A with no actions, you may answer directly in clean concise Markdown.',
+      ? 'Voice mode is active: keep "reply" to 1-2 short natural spoken sentences with ZERO Markdown or code.'
+      : 'For pure study Q&A with no actions, you may answer directly in clean concise Markdown.',
     'Available actionIds & key params: nav.go({path}), batchify.openCourse({courseQuery}), batchify.playLesson({courseQuery,lessonNumber}), batchify.markLessonComplete({}), tasks.create({title,priority,dueAt}), tasks.complete({query}), tasks.rescheduleOverdue({dueAt}), planner.createBlock({title,date,startTime,endTime}), planner.autoSchedule({}), habits.create({title}), habits.toggleToday({query}), focus.start({minutes,label}), focus.pause({}), focus.reset({}), focus.soundscape({sound,stop}), sticky.create({text,color}), library.createNote({title,content}), library.appendBullets({query,bullets}), flashcards.create({deckTitle,cards:[{front,back}]}), revision.addTopic({title}), revision.startFeynman({topic}), code.openLanguage({language}), mindmap.addNode({label,parentQuery}), settings.setTheme({mode}).',
     `Live Screen Context:\n${JSON.stringify(compactCtx)}`,
     `Language target: ${langMeta.label} (${langMeta.scriptLabel})`,
@@ -242,10 +320,12 @@ export async function runTier2Assistant(params: {
       signal: params.signal,
       onToken(tok) {
         streamedRaw += tok;
-        if (
-          !streamedRaw.trimStart().startsWith('{') &&
-          !streamedRaw.trimStart().startsWith('```json')
-        ) {
+        const trimmedStart = streamedRaw.trimStart();
+        const looksStructured =
+          trimmedStart.startsWith('{') ||
+          trimmedStart.startsWith('```') ||
+          /^[a-z]+\.[a-zA-Z]+\s*\(/.test(trimmedStart);
+        if (!looksStructured) {
           params.onToken?.(params.voiceMode ? sanitizeForSpeech(streamedRaw) : streamedRaw);
         } else {
           const match = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(streamedRaw);

@@ -65,6 +65,9 @@ const QUICK_PRESETS: ReadonlyArray<{ id: PomodoroModeId; label: string }> = [
 function PomodoroPillLabel() {
   const timeLeftSec = usePomodoroStore((s) => s.timeLeftSec);
   const isRunning = usePomodoroStore((s) => s.isRunning);
+  const mode = usePomodoroStore((s) => s.mode);
+  const customDurationMins = usePomodoroStore((s) => s.customDurationMins);
+  const meta = getEffectiveModeMeta(mode, customDurationMins);
 
   return (
     <>
@@ -72,13 +75,23 @@ function PomodoroPillLabel() {
         className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
         aria-hidden="true"
       />
-      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium tabular-nums">
+      <span
+        className={cn(
+          'items-center gap-1 font-mono text-[11px] font-medium tabular-nums sm:inline-flex sm:gap-1.5 sm:text-xs',
+          isRunning ? 'inline-flex' : 'hidden',
+        )}
+      >
+        {isRunning ? (
+          <span className="hidden lg:inline font-sans text-[10px] font-semibold text-[var(--text-secondary)]">
+            {meta.isBreak ? 'Break' : 'Focus'} ·
+          </span>
+        ) : null}
         <span>{formatClockTime(timeLeftSec)}</span>
         {isRunning ? (
           <span
             data-testid="pomo-running-dot"
             aria-hidden="true"
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-primary)]/80"
+            className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--accent-primary)]"
           />
         ) : null}
       </span>
@@ -200,7 +213,7 @@ function PomodoroDynamicIslandCard({ onClose }: { onClose: () => void }) {
       className={cn(
         'locus-overlay-safe rounded-locus-lg p-4',
         isMobileViewport
-          ? 'fixed top-[98px] left-1/2 z-[9999] w-[min(340px,calc(100vw-24px))] -translate-x-1/2 shadow-2xl'
+          ? 'fixed top-[56px] left-1/2 z-[9999] w-[min(340px,calc(100vw-24px))] -translate-x-1/2 shadow-2xl'
           : 'absolute top-[calc(100%+10px)] left-0 z-50 w-[320px]',
       )}
     >
@@ -635,7 +648,7 @@ function MusicDynamicIslandCard({ onClose }: { onClose: () => void }) {
       className={cn(
         'locus-overlay-safe rounded-locus-lg p-4',
         isMobileViewport
-          ? 'fixed top-[98px] left-1/2 z-[9999] w-[min(348px,calc(100vw-24px))] -translate-x-1/2 shadow-2xl'
+          ? 'fixed top-[56px] left-1/2 z-[9999] w-[min(348px,calc(100vw-24px))] -translate-x-1/2 shadow-2xl'
           : 'absolute top-[calc(100%+10px)] right-0 z-50 w-[344px]',
       )}
     >
@@ -1157,7 +1170,7 @@ export function TopHudDynamicIslands() {
     <div
       ref={containerRef}
       className={cn(
-        'relative inline-flex h-9 items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 p-0.5 backdrop-blur-2xl transition-colors',
+        'relative inline-flex h-8 items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 p-0.5 backdrop-blur-2xl transition-colors sm:h-9',
         isLightMode
           ? 'shadow-[inset_0_0.5px_0_rgba(255,255,255,0.95),0_2px_10px_rgba(0,0,0,0.06)]'
           : 'shadow-[inset_0_0.5px_0_rgba(255,255,255,0.14),0_4px_16px_rgba(0,0,0,0.45)]',
@@ -1173,7 +1186,7 @@ export function TopHudDynamicIslands() {
           aria-label="Toggle Pomodoro timer panel"
           onClick={() => handleToggleIsland('pomodoro')}
           className={cn(
-            'relative inline-flex h-8 items-center gap-1.5 overflow-hidden rounded-full px-2.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3',
+            'relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-full px-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:h-8 sm:gap-1.5 sm:px-3',
             openIsland === 'pomodoro' || isPomoRunning
               ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)]',
@@ -1210,7 +1223,7 @@ export function TopHudDynamicIslands() {
           data-testid="tophud-music-capsule"
           aria-label="Top bar music player"
           className={cn(
-            'relative inline-flex h-8 items-center gap-1 overflow-hidden rounded-full px-1 whitespace-nowrap transition-colors duration-200 sm:gap-1.5',
+            'relative inline-flex h-7 items-center gap-1 overflow-hidden rounded-full px-1 whitespace-nowrap transition-colors duration-200 sm:h-8 sm:gap-1.5',
             openIsland === 'music'
               ? 'bg-[var(--bg-pill-active)] text-[var(--text-primary)]'
               : 'text-[var(--text-primary)] hover:bg-[var(--bg-pill-track)]',

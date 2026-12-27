@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, PhoneOff, SlidersHorizontal, Volume2 } from 'lucide-react';
+import { CheckCircle2, Loader2, Mic, MicOff, PhoneOff, RotateCcw, SlidersHorizontal, Volume2, XCircle } from 'lucide-react';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
+import type { ActionFeedStep } from '@/lib/lumi/actionRegistry';
 import { isBrowserSpeechRecognitionAvailable } from '@/lib/lumi/voiceEngine';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
@@ -54,6 +55,8 @@ export function LumiVoiceCallView(props: {
   pose: Pose;
   caption: string;
   engine: string;
+  liveSteps?: ActionFeedStep[];
+  onUndoLast?: () => void;
   send: (text: string) => void;
   interrupt: () => void;
   end: () => void;
@@ -365,6 +368,46 @@ export function LumiVoiceCallView(props: {
         >
           Start Listening
         </button>
+      )}
+
+      {props.liveSteps && props.liveSteps.length > 0 && (
+        <div
+          data-testid="lumi-voice-action-proof"
+          className="flex w-full flex-col gap-1.5 rounded-locus-sm border border-[var(--accent-border)] bg-[var(--accent-soft)]/50 px-3 py-2 text-left text-[11px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-semibold tracking-wider text-[var(--accent-primary)] uppercase">
+              Automation
+            </span>
+            {props.onUndoLast && props.liveSteps.some((s) => s.status === 'verified') && (
+              <button
+                type="button"
+                onClick={props.onUndoLast}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+              >
+                <RotateCcw size={10} />
+                Undo
+              </button>
+            )}
+          </div>
+          {props.liveSteps.map((step) => (
+            <div key={step.id} className="flex items-center gap-1.5 text-[var(--text-primary)]">
+              {step.status === 'verified' ? (
+                <CheckCircle2 size={13} className="shrink-0 text-emerald-500" />
+              ) : step.status === 'failed' ? (
+                <XCircle size={13} className="shrink-0 text-rose-500" />
+              ) : (
+                <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent-primary)]" />
+              )}
+              <span className="truncate font-medium">{step.label}</span>
+              {step.detail && (
+                <span className="truncate text-[10px] text-[var(--text-muted)]">
+                  · {step.detail}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
       )}
 
       {captions && (partial || props.caption) && (

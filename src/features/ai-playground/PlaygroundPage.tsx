@@ -1478,7 +1478,7 @@ export function PlaygroundPage({
               behavior: 'smooth',
             });
           }}
-          className="liquid-glass absolute bottom-32 left-1/2 z-30 grid size-9 -translate-x-1/2 place-items-center rounded-full text-[var(--text-primary)] transition hover:scale-105 md:bottom-28"
+          className="liquid-glass absolute bottom-[236px] left-1/2 z-30 grid size-9 -translate-x-1/2 place-items-center rounded-full text-[var(--text-primary)] shadow-md transition hover:scale-105 md:bottom-36"
           aria-label="Jump to latest"
         >
           <ArrowDown size={16} />

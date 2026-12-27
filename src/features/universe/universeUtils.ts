@@ -385,9 +385,9 @@ export const UNIVERSE_ANIMATION_OPTIONS: ReadonlyArray<{
 }> = [
   {
     id: 'curtain',
-    label: 'Twin Metallic Curtains',
+    label: 'Spatial Liquid Portal',
     durationLabel: '950ms',
-    hint: 'Dual obsidian panels seal to a glowing center seam, reveal the title, then part smoothly',
+    hint: 'Directional frosted-glass aurora morph with an expanding aperture ring and kinetic wordmark',
   },
   {
     id: 'blade',

@@ -148,6 +148,8 @@ export const YouTubeEngine = memo(function YouTubeEngine({
   const commandQueueRef = useRef(createPlayerCommandQueue());
   const lastSavedSecRef = useRef<number>(0);
   const completedSentRef = useRef<boolean>(false);
+  const initialWatchedSecRef = useRef<number>(Math.max(0, initialWatchedSec));
+  initialWatchedSecRef.current = Math.max(0, initialWatchedSec);
   const watchedSecRef = useRef<number>(Math.max(0, initialWatchedSec));
   const prevTickSecRef = useRef<number | null>(null);
   const durationReportedRef = useRef<number>(0);
@@ -201,7 +203,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
     captionsReadyRef.current = false;
     completedSentRef.current = false;
     lastSavedSecRef.current = 0;
-    watchedSecRef.current = Math.max(0, initialWatchedSec);
+    watchedSecRef.current = Math.max(0, initialWatchedSecRef.current);
     prevTickSecRef.current = null;
     durationReportedRef.current = 0;
 
@@ -498,8 +500,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
         return;
       }
 
-      const effectiveWatchedSec =
-        watchedSecRef.current + (initialWatchedSec > 0 ? Math.min(dur * 0.85, initialWatchedSec) : 0);
+      const effectiveWatchedSec = watchedSecRef.current;
 
       if (
         !completedSentRef.current &&
@@ -534,7 +535,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
       latest.setAdapterReady(false);
       latest.registerEngine(null);
     };
-  }, [youtubeId, cleanEmbedMode, initialWatchedSec]);
+  }, [youtubeId, cleanEmbedMode]);
 
   return (
     <div
@@ -600,9 +601,15 @@ export const YouTubeEngine = memo(function YouTubeEngine({
             adapter.volume = s.volume;
             adapter.muted = s.isMuted;
 
-            if (s.pendingSeekSec !== null) {
-              adapter.currentTime = Math.max(0, s.pendingSeekSec);
-              if (s.hasStarted) {
+            const resumeTarget =
+              s.pendingSeekSec !== null
+                ? Math.max(0, s.pendingSeekSec)
+                : s.currentTime > 1 && (!Number.isFinite(adapter.currentTime) || adapter.currentTime < 1)
+                  ? s.currentTime
+                  : null;
+            if (resumeTarget !== null) {
+              adapter.currentTime = resumeTarget;
+              if (s.hasStarted && s.pendingSeekSec !== null) {
                 s.clearPendingSeek();
               }
             }
@@ -649,12 +656,20 @@ export const YouTubeEngine = memo(function YouTubeEngine({
           s.setAdapterReady(true);
           commandQueueRef.current.markReady();
           applyYouTubePlaybackRate(adapterRef.current, iframeRef.current, s.playbackRate);
-          if (s.pendingSeekSec !== null && adapterRef.current) {
+          if (adapterRef.current) {
             const cur = adapterRef.current.currentTime;
-            if (!Number.isFinite(cur) || Math.abs(cur - s.pendingSeekSec) > 2) {
-              adapterRef.current.currentTime = Math.max(0, s.pendingSeekSec);
+            const target =
+              s.pendingSeekSec !== null
+                ? Math.max(0, s.pendingSeekSec)
+                : s.currentTime > 2 && (!Number.isFinite(cur) || cur < 1)
+                  ? s.currentTime
+                  : null;
+            if (target !== null && (!Number.isFinite(cur) || Math.abs(cur - target) > 2)) {
+              adapterRef.current.currentTime = target;
             }
-            s.clearPendingSeek();
+            if (s.pendingSeekSec !== null) {
+              s.clearPendingSeek();
+            }
           }
           s.setPlayingState(true);
           s.setBuffering(false);
@@ -736,9 +751,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
           s.setPlayingState(false);
           s.setBuffering(false);
           s.setEndScreenVisible(true);
-          const effectiveWatchedSec =
-            watchedSecRef.current +
-            (initialWatchedSec > 0 ? Math.min(dur * 0.85, initialWatchedSec) : 0);
+          const effectiveWatchedSec = watchedSecRef.current;
           const earnedComplete =
             completedSentRef.current ||
             shouldAutoCompleteWithWatchTime({
