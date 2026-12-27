@@ -60,7 +60,7 @@ it('remembers playback rate per course and keeps YouTube out of the floating pla
   player.loadTrack(track);
   player.setPlaybackRate(1.75);
   player.toggleMiniPlayer();
-  expect(usePlayerStore.getState().isMiniPlayer).toBe(false);
+  expect(usePlayerStore.getState().isMiniPlayer).toBe(true);
   player.loadTrack({ ...track, batchId: 'two' });
   expect(usePlayerStore.getState().playbackRate).toBe(1);
   player.loadTrack({ ...track, videoId: '2' });

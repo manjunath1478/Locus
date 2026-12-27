@@ -100,7 +100,7 @@ interface PlayerState {
 
   loadTrack: (
     meta: ActiveTrackMeta,
-    options?: { startSec?: number; autoPlay?: boolean },
+    options?: { startSec?: number; autoPlay?: boolean; keepMiniPlayer?: boolean },
   ) => void;
   clearTrack: () => void;
   registerEngine: (handle: PlayerEngineHandle | null) => void;
@@ -232,7 +232,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       activeTrack: meta,
       playbackRate: readStoredPlaybackRate(meta.batchId),
       savedRateBeforeHold: null,
-      isMiniPlayer:false,
+      isMiniPlayer: Boolean(options?.keepMiniPlayer && get().isMiniPlayer),
       lastRewind:undefined,
       captionsEnabled: usePlayerSettingsStore.getState().defaultCaptions,
       currentTime: startSec,
@@ -449,7 +449,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   clearAbLoop: () => set({ abLoop: { a: null, b: null } }),
 
-  setMiniPlayer: (isMiniPlayer) => set({ isMiniPlayer: isMiniPlayer && get().activeTrack?.sourceType !== "youtube" }),
+  setMiniPlayer: (isMiniPlayer) => {
+    const state = get();
+    if (isMiniPlayer && !state.activeTrack) return;
+    const live = state.engine?.getLiveTime?.();
+    const resumeSec =
+      live !== undefined && Number.isFinite(live) && live > 0 ? live : state.currentTime;
+    set({
+      isMiniPlayer,
+      currentTime: resumeSec,
+      pendingSeekSec: resumeSec > 0 ? resumeSec : state.pendingSeekSec,
+    });
+  },
   toggleMiniPlayer: () => get().setMiniPlayer(!get().isMiniPlayer),
   setPdfSplitOpen: (isPdfSplitOpen) => set({ isPdfSplitOpen }),
   togglePdfSplitOpen: () => set((s) => ({ isPdfSplitOpen: !s.isPdfSplitOpen })),

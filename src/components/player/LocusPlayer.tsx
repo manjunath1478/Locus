@@ -18,6 +18,7 @@ import {
   Minimize2,
   MonitorPlay,
   Pause,
+  PictureInPicture2,
   Play,
   Repeat,
   RotateCcw,
@@ -246,6 +247,8 @@ function LocusPlayerStage({
   const setLoopA = usePlayerStore((s) => s.setLoopA);
   const setLoopB = usePlayerStore((s) => s.setLoopB);
   const clearAbLoop = usePlayerStore((s) => s.clearAbLoop);
+  const isMiniPlayer = usePlayerStore((s) => s.isMiniPlayer);
+  const setMiniPlayer = usePlayerStore((s) => s.setMiniPlayer);
   const toggleMiniPlayer = usePlayerStore((s) => s.toggleMiniPlayer);
   const togglePdfSplitOpen = usePlayerStore((s) => s.togglePdfSplitOpen);
   const clearPomodoroNotice = usePlayerStore((s) => s.clearPomodoroNotice);
@@ -967,7 +970,7 @@ function LocusPlayerStage({
           }
           break;
         case 'toggleMiniPlayer':
-          // Floating PiP MiniPlayer intentionally disabled in 3-Region Locked Split mode
+          toggleMiniPlayer();
           break;
         case 'toggleTheater':
           toggleTheater();
@@ -1512,6 +1515,31 @@ function LocusPlayerStage({
             <MonitorPlay className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
+          {/* Desktop Direct: Floating Mini Window Player */}
+          <button
+            type="button"
+            data-testid="player-miniplayer-btn"
+            aria-pressed={isMiniPlayer}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setActivePopover('none');
+              const nextMini = !usePlayerStore.getState().isMiniPlayer;
+              toggleMiniPlayer();
+              showPlayerToast(nextMini ? 'Opened in Mini Window' : 'Returned to Full Player');
+            }}
+            title="Mini Window Player (I)"
+            aria-label={isMiniPlayer ? 'Return to Full Player' : 'Open Mini Window Player'}
+            className={cn(
+              'cq-player-desktop h-8 w-8 items-center justify-center rounded-locus-sm transition active:scale-95',
+              isMiniPlayer
+                ? 'bg-white/20 text-[var(--accent-primary)]'
+                : 'text-white/85 hover:bg-white/15 hover:text-white',
+            )}
+          >
+            <PictureInPicture2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
           {/* Shared Popover Anchor Container for Desktop Settings (⚙) & Mobile Study Tools (⋯) */}
           <div data-player-popover-anchor="true" className="relative">
             {/* Desktop Settings Trigger */}
@@ -1624,6 +1652,22 @@ function LocusPlayerStage({
                       <Share2 className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
                       <span>Share Timestamp</span>
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="mobile-player-mini-btn"
+                    onClick={() => {
+                      setActivePopover('none');
+                      toggleMiniPlayer();
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-locus-sm px-2.5 py-2 text-left text-white/90 transition hover:bg-white/12 sm:min-h-0"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <PictureInPicture2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                      <span>{isMiniPlayer ? 'Dock to Full Player' : 'Mini Window Player'}</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-white/50">I</kbd>
                   </button>
 
                   <button
@@ -2064,8 +2108,31 @@ function LocusPlayerStage({
                   : 'aspect-video w-full shrink-0 rounded-none max-h-[34dvh] lg:h-[min(42vh,380px)] lg:max-h-[42vh] lg:w-auto lg:max-w-full mx-auto',
           )}
         >
-          {/* Strict Click-to-Load: Mount <YouTubeEngine> once playback starts or when Native YouTube embed mode is active */}
-          {video.source_type === 'youtube' && video.youtube_id ? (
+          {/* Strict Click-to-Load & Single-Engine Guard: hand off media engine cleanly when Mini Window is active */}
+          {isMiniPlayer ? (
+            <div
+              data-testid="player-mini-handoff-placeholder"
+              className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#0d1018] to-black px-4 text-center"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-[var(--accent-primary)] ring-1 ring-white/15 backdrop-blur-md">
+                <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-white">Playing in Mini Window</p>
+                <p className="text-xs text-white/60">
+                  Switch freely between StudyVibe, Notes, PDFs, or any page while watching.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMiniPlayer(false)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white/15 px-4 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 transition hover:bg-white/25 active:scale-95"
+              >
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Dock Back to Full Player</span>
+              </button>
+            </div>
+          ) : video.source_type === 'youtube' && video.youtube_id ? (
             hasStarted || isNativeYouTube ? (
               <YouTubeEngine
                 youtubeId={video.youtube_id}
