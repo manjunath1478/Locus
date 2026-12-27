@@ -211,7 +211,8 @@ html[data-mode] .workspace-page {--text-secondary:var(--legible-text);--text-mut
 .study-flow .react-flow__node strong {font-size:16px}
 @media(max-width:767.98px){
  .workspace-mobile-nav {display:grid;z-index:42}
- .workspace-main, #workspace-main {padding-bottom:128px !important}
+ .workspace-main, #workspace-main {padding-bottom:calc(82px + env(safe-area-inset-bottom)) !important}
+ .workspace-main:has(.playground-workspace), #workspace-main:has(.playground-workspace) {padding-bottom:0 !important}
  .today-page .today-cover::before {background:#081116b8}
 }
 

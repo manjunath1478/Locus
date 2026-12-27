@@ -2596,6 +2596,9 @@ function LocusPlayerStage({
             <div
               className={cn(
                 'pointer-events-none flex shrink-0 items-center gap-1.5',
+                isInFullscreenMode && isNativeYouTube
+                  ? 'absolute top-2.5 left-1/2 z-30 -translate-x-1/2'
+                  : '',
                 !controlsVisible && isInFullscreenMode && hasStarted
                   ? 'has-[:focus-visible]:[&>button]:pointer-events-auto [&>button]:pointer-events-none'
                   : '[&>button]:pointer-events-auto',

@@ -1505,7 +1505,9 @@ export function PlaygroundPage({
       <div
         className={cn(
           'relative z-20 shrink-0 bg-[var(--bg-canvas)] px-3 pt-2 sm:px-5',
-          embeddedVideoTutor || embeddedPdfTutor ? 'pb-3 sm:pb-4' : 'pb-3 md:pb-4',
+          embeddedVideoTutor || embeddedPdfTutor
+            ? 'pb-3 sm:pb-4'
+            : 'pb-[calc(86px+env(safe-area-inset-bottom))] md:pb-4',
         )}
       >
         {sending && streamStalled && (

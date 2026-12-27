@@ -12,8 +12,8 @@ import {
   architectCourseWithAi,
   blueprint,
   buildCourseFromSyllabusWithAi,
+  lesson,
   organize,
-  polishModulesWithAi,
   difficulties,
   fromVideo,
   modes,
@@ -180,6 +180,7 @@ export function CourseStudio({
   const [confirmDeleteModuleIdx, setConfirmDeleteModuleIdx] = useState<number | null>(null);
   const [meta, record] = useState<AiRunMeta>();
   const [aiRationale, setAiRationale] = useState('');
+  const [groupingEngine, setGroupingEngine] = useState<'ai' | 'rules'>('ai');
   const [customCoverUrl, setCustomCoverUrl] = useState<string>(batch?.thumbnail_url ?? '');
   const [coverUploading, setCoverUploading] = useState(false);
   const [c, update] = useState<Course>(() => ({
@@ -334,23 +335,28 @@ export function CourseStudio({
     show(true);
     panel.current?.scrollTo(0, 0);
   }
-  async function refine(next: Course) {
+  async function build(draft: Course, engine: 'ai' | 'rules' = groupingEngine) {
+    if (engine === 'rules') {
+      const ruled = blueprint(draft);
+      present(ruled);
+      record({
+        source: 'deterministic-engine',
+        taskName: 'Offline Study Rules',
+        modelLabel: 'Offline rules',
+        timestamp: Date.now(),
+        latencyMs: 0,
+      });
+      setAiRationale('Grouped instantly using Offline Study Rules.');
+      return;
+    }
     const controller = new AbortController();
     abort.current = controller;
-    status('Refining module descriptions…');
-    const res = await polishModulesWithAi(next, controller.signal);
-    if (controller.signal.aborted) return;
-    update(res.result);
-    record(res.meta);
-    if (res.meta.source === 'deterministic-engine')
-      fail(
-        (res.meta.fallbackReason ?? 'Could not refine modules') + '. Kept the original grouping.',
-      );
-  }
-  async function build(draft: Course) {
-    const controller = new AbortController();
-    abort.current = controller;
-    status('Analyzing ' + draft.lessons.length + (draft.lessons.length === 1 ? ' lesson' : ' lessons') + ' with LOCUS AI…');
+    status(
+      'Analyzing ' +
+        draft.lessons.length +
+        (draft.lessons.length === 1 ? ' lesson' : ' lessons') +
+        ' with NVIDIA AI…',
+    );
     const out = await architectCourseWithAi(draft, controller.signal);
     if (controller.signal.aborted) return;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -358,7 +364,7 @@ export function CourseStudio({
     record(out.meta);
     setAiRationale(out.rationale);
     if (out.meta.source === 'deterministic-engine') {
-      fail(out.meta.fallbackReason ?? 'Offline Fallback Engine · Re-run AI Refine anytime.');
+      fail(out.meta.fallbackReason ?? 'Offline Fallback Engine · Try regenerating with NVIDIA AI.');
     }
   }
   async function prepare() {
@@ -371,9 +377,28 @@ export function CourseStudio({
         syllabus = [syllabus, extracted].filter(Boolean).join('\n');
       }
       if (!syllabus.trim()) throw Error('Paste a syllabus, learning goal, or attach a PDF first.');
+      if (groupingEngine === 'rules') {
+        const lines = syllabus
+          .split(/\n|;|(?=Unit \d)/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const parsedLessons = (
+          lines.length ? lines : ['Foundations', 'Core Concepts', 'Worked Examples', 'Exam Review']
+        ).map((line) => lesson(line.slice(0, 120), 2100));
+        present(blueprint({ ...c, title: c.title.trim() || parsedLessons[0].title, lessons: parsedLessons }));
+        record({
+          source: 'deterministic-engine',
+          taskName: 'Offline Study Rules',
+          modelLabel: 'Offline rules',
+          timestamp: Date.now(),
+          latencyMs: 0,
+        });
+        setAiRationale('Parsed syllabus lines instantly with Offline Study Rules.');
+        return;
+      }
       const controller = new AbortController();
       abort.current = controller;
-      status('Building syllabus roadmap with LOCUS AI…');
+      status('Building syllabus roadmap with NVIDIA AI…');
       const out = await buildCourseFromSyllabusWithAi(syllabus, c, controller.signal);
       if (controller.signal.aborted) return;
       present(out.course);
@@ -461,18 +486,18 @@ export function CourseStudio({
         data-glow={!!busy}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label="AI Course Studio"
-        className="liquid-glass study-panel locus-overlay-safe study-stack w-full max-w-4xl max-h-[92dvh] overflow-auto"
+        className="liquid-glass study-panel locus-overlay-safe relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden !p-0"
       >
+        <div ref={panel} className="study-stack min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
         <header className="study-row justify-between">
           <h2>Create Course · AI Studio</h2>
           {meta && !busy && (
             <AiEngineBadge meta={meta} offline={meta.source === 'deterministic-engine'} />
           )}
-          {busy.startsWith('Refining') && (
+          {busy && (
             <button
               onClick={() => {
                 abort.current.abort();
@@ -825,6 +850,58 @@ export function CourseStudio({
                   <span className="text-[10px] text-[var(--text-muted)]">1 Streak Freeze at 7d</span>
                 </div>
               </div>
+              <div
+                data-testid="course-studio-engine-picker"
+                className="rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/75 p-2.5"
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Modularization Engine
+                  </span>
+                  <span className="text-[10px] text-[var(--text-muted)]">
+                    Choose before grouping
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="engine-choice-ai"
+                    aria-pressed={groupingEngine === 'ai'}
+                    onClick={() => setGroupingEngine('ai')}
+                    className={cn(
+                      'flex flex-col items-start rounded-locus-sm border px-3 py-2 text-left transition',
+                      groupingEngine === 'ai'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-sm'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]',
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                      <span>NVIDIA AI</span>
+                    </span>
+                    <span className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                      Smart semantic modules &amp; links
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="engine-choice-rules"
+                    aria-pressed={groupingEngine === 'rules'}
+                    onClick={() => setGroupingEngine('rules')}
+                    className={cn(
+                      'flex flex-col items-start rounded-locus-sm border px-3 py-2 text-left transition',
+                      groupingEngine === 'rules'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-sm'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]',
+                    )}
+                  >
+                    <span className="text-xs font-semibold">Offline Rules</span>
+                    <span className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                      Instant local grouping, zero wait
+                    </span>
+                  </button>
+                </div>
+              </div>
               <AppleButton
                 variant="primary"
                 size="lg"
@@ -838,9 +915,18 @@ export function CourseStudio({
                   c.budget < 20 ||
                   c.budget > 180
                 }
-                onClick={() => void run('Analyzing sources…', prepare)}
+                onClick={() =>
+                  void run(
+                    groupingEngine === 'ai' ? 'Analyzing with NVIDIA AI…' : 'Grouping with rules…',
+                    prepare,
+                  )
+                }
               >
-                {source === 0 ? 'AI Smart Modularization' : 'Build AI Roadmap'}
+                {groupingEngine === 'rules'
+                  ? 'Organize with Offline Rules'
+                  : source === 0
+                    ? 'Organize with NVIDIA AI'
+                    : 'Build NVIDIA AI Roadmap'}
               </AppleButton>
               <div className="study-row">
                 {batch && <button onClick={manual}>Manual import</button>}
@@ -885,7 +971,7 @@ export function CourseStudio({
                     Finish {finish.toLocaleDateString()} ·{' '}
                     {margin === 0
                       ? 'exam day'
-                      : Math.abs(margin) + ' days ' + (margin > 0 ? 'before' : 'after') + ' exam'}
+                      : `${Math.abs(margin)} ${Math.abs(margin) === 1 ? 'day' : 'days'} ${margin > 0 ? 'before' : 'after'} exam`}
                   </p>
                 )}
               </div>
@@ -905,9 +991,8 @@ export function CourseStudio({
                 <p className="study-caption">{aiRationale}</p>
               )}
               <div className="study-row">
-                <button onClick={() => void run('Grouping…', () => build(c))}>Regenerate</button>
-                <button onClick={() => void run('Refining…', () => refine(c))}>
-                  Polish with AI
+                <button onClick={() => void run('Regenerating…', () => build(c, groupingEngine))}>
+                  Regenerate
                 </button>
                 <button
                   onClick={() =>
@@ -1033,11 +1118,11 @@ export function CourseStudio({
                           <div
                             className={treeBranchItemClass(
                               false,
-                              'flex-wrap gap-1.5 px-2.5 py-1.5',
+                              'flex-wrap items-center gap-1.5 px-2.5 py-2',
                             )}
                           >
                             <input
-                              className="h-8 min-w-[140px] flex-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                              className="h-8 w-full basis-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none sm:w-auto sm:min-w-[160px] sm:flex-1 sm:basis-auto"
                               aria-label="Lesson title"
                               value={l.title}
                               onChange={(e) => edit(l, { title: e.target.value })}
@@ -1135,6 +1220,7 @@ export function CourseStudio({
             </>
           )}
         </fieldset>
+        </div>
       </motion.div>
     </div>,
     document.body,

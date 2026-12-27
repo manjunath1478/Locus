@@ -362,7 +362,7 @@ export function LessonDock({
           />
         </div>
       </div>
-      <div role="tabpanel" className="space-y-3 p-4 pb-28 text-sm leading-relaxed md:pb-4">
+      <div role="tabpanel" className="space-y-3 p-4 pb-6 text-sm leading-relaxed md:pb-4">
         {activeExtra ? (
           activeExtra.content
         ) : (

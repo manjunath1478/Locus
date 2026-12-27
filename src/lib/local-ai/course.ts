@@ -555,7 +555,7 @@ export async function architectCourseWithAi(
   signal?: AbortSignal,
 ): Promise<CourseArchitectOutput> {
   const t0 = performance.now();
-  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 15_000);
+  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 25_000);
   const fallbackCourse = () => blueprint(draft);
 
   const payload = {
@@ -572,9 +572,10 @@ export async function architectCourseWithAi(
       rationale: string;
     }>({
       taskName: 'AI Course Architect',
+      mode: 'fast',
       signal: timedSignal,
-      singleAttempt: true,
-      maxTokens: 1152,
+      singleAttempt: false,
+      maxTokens: 1400,
       temperature: 0,
       dna: draft.dna,
       systemPrompt: COURSE_ARCHITECT_PROMPT,
@@ -726,7 +727,7 @@ export async function architectCourseWithAi(
     };
   } catch (error) {
     if (signal?.aborted) throw error;
-    const reason = timedSignal.aborted ? 'AI timed out after 15 seconds' : 'AI gateway unavailable';
+    const reason = timedSignal.aborted ? 'NVIDIA AI timed out after 25 seconds' : 'NVIDIA AI gateway unavailable';
     return {
       course: fallbackCourse(),
       rationale: reason,
@@ -751,7 +752,7 @@ export async function buildCourseFromSyllabusWithAi(
   signal?: AbortSignal,
 ): Promise<CourseArchitectOutput & { practiceTasks: string[] }> {
   const t0 = performance.now();
-  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 15_000);
+  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 25_000);
 
   const deterministicFallback = () => {
     const lines = syllabusText
@@ -775,8 +776,9 @@ export async function buildCourseFromSyllabusWithAi(
       practiceTasks: string[];
     }>({
       taskName: 'AI Syllabus Architect',
+      mode: 'fast',
       signal: timedSignal,
-      singleAttempt: true,
+      singleAttempt: false,
       maxTokens: 2200,
       dna: base.dna,
       systemPrompt: SYLLABUS_TO_COURSE_PROMPT,

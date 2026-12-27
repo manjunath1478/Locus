@@ -15,6 +15,7 @@ export interface Task<T> {
   userPrompt: string;
   validate: (value: unknown) => T;
   fallbackFn: () => T;
+  mode?: 'fast' | 'standard' | 'deep' | 'gemma';
   priority?: 'low' | 'high';
   temperature?: number;
   maxTokens?: number;
@@ -36,10 +37,19 @@ export function extractJson(raw: string): unknown {
   return JSON.parse(clean.slice(start, end + 1));
 }
 
-function meta(taskName: string, started: number, source: AiRunMeta['source'], fallbackReason?: string) {
+function meta(
+  taskName: string,
+  started: number,
+  source: AiRunMeta['source'],
+  fallbackReason?: string,
+  customLabel?: string,
+) {
   const result: AiRunMeta = {
     source,
-    modelLabel: source === 'cloud-gateway' ? 'LOCUS AI · Managed via Supabase' : 'Offline rules',
+    modelLabel:
+      source === 'cloud-gateway'
+        ? customLabel || 'LOCUS AI · Managed via Supabase'
+        : 'Offline rules',
     taskName,
     latencyMs: Math.round(performance.now() - started),
     timestamp: Date.now(),
@@ -62,17 +72,31 @@ async function execute<T>(task: Task<T>) {
     let raw = '';
     for (let attempt = 0; attempt < (task.singleAttempt ? 1 : 2); attempt += 1) {
       task.signal?.throwIfAborted();
-      task.onStage?.('Running LOCUS AI…');
+      task.onStage?.(task.mode === 'fast' ? 'Running NVIDIA AI…' : 'Running LOCUS AI…');
       raw = await completeAi(
         [
           { role: 'system', content: system },
           { role: 'user', content: task.userPrompt },
         ],
-        { temperature: task.temperature ?? 0.2, maxTokens: task.maxTokens ?? 768, signal: task.signal },
+        {
+          mode: task.mode,
+          temperature: task.temperature ?? 0.2,
+          maxTokens: task.maxTokens ?? 768,
+          signal: task.signal,
+        },
       );
       try {
         const result = task.validate(extractJson(raw));
-        return { result, meta: meta(task.taskName, started, 'cloud-gateway') };
+        return {
+          result,
+          meta: meta(
+            task.taskName,
+            started,
+            'cloud-gateway',
+            undefined,
+            task.mode === 'fast' ? 'NVIDIA AI · LOCUS' : undefined,
+          ),
+        };
       } catch (error) {
         if (attempt + 1 >= (task.singleAttempt ? 1 : 2)) throw error;
         task.userPrompt = `${task.userPrompt}\n\nRepair the previous response as valid JSON. Validation error: ${String(error)}\nPrevious response:\n${raw.slice(0, 1800)}`;
@@ -82,9 +106,13 @@ async function execute<T>(task: Task<T>) {
   } catch (error) {
     if (error instanceof AiGatewayError && [429, 503].includes(error.status)) throw error;
     if (task.signal?.aborted) throw error;
+    const reason =
+      error instanceof Error && error.message.trim()
+        ? error.message.trim().slice(0, 120)
+        : 'Gateway unavailable';
     return {
       result: task.fallbackFn(),
-      meta: meta(task.taskName, started, 'deterministic-engine', 'Gateway unavailable'),
+      meta: meta(task.taskName, started, 'deterministic-engine', reason),
     };
   } finally {
     end();
