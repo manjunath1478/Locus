@@ -656,6 +656,15 @@ function LocusPlayerStage({
   // Auto-landscape fullscreen + iOS portrait fallback (race-condition free)
   const pushedFsHistoryRef = useRef(false);
 
+  // Only treat fullscreen as player fullscreen when the fullscreen element is THIS player
+  // (not document.documentElement from Control Center's app-wide Fullscreen Mode).
+  const isPlayerElementFullscreen = useCallback(() => {
+    const activeEl = getActiveFullscreenElement();
+    const container = containerRef.current;
+    if (!activeEl || !container) return false;
+    return activeEl === container || container.contains(activeEl);
+  }, []);
+
   const handleExitFullscreen = useCallback(async () => {
     landscapeFallbackRef.current = false;
     setLandscapeFallbackActive(false);
@@ -674,15 +683,17 @@ function LocusPlayerStage({
         // Ignore history restriction
       }
     }
-    await exitLandscapeFullscreen();
-  }, [setFullscreen]);
+    if (isPlayerElementFullscreen()) {
+      await exitLandscapeFullscreen();
+    }
+  }, [isPlayerElementFullscreen, setFullscreen]);
 
   const handleToggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
     if (!el) return;
 
     const currentlyFullscreen =
-      landscapeFallbackRef.current || Boolean(getActiveFullscreenElement());
+      landscapeFallbackRef.current || isPlayerElementFullscreen();
 
     if (currentlyFullscreen) {
       await handleExitFullscreen();
@@ -745,7 +756,7 @@ function LocusPlayerStage({
         isEnteringFallbackRef.current = false;
       }, 120);
     }
-  }, [handleExitFullscreen, scheduleControlsHide, setFullscreen]);
+  }, [handleExitFullscreen, isPlayerElementFullscreen, scheduleControlsHide, setFullscreen]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -753,8 +764,10 @@ function LocusPlayerStage({
         return;
       }
       const activeEl = getActiveFullscreenElement();
-      if (!activeEl) {
-        unlockScreenOrientation();
+      if (!isPlayerElementFullscreen()) {
+        if (!activeEl) {
+          unlockScreenOrientation();
+        }
         if (!landscapeFallbackRef.current) {
           pushedFsHistoryRef.current = false;
           setFullscreen(false);
@@ -769,7 +782,7 @@ function LocusPlayerStage({
       if (
         landscapeFallbackRef.current ||
         usePlayerStore.getState().isFullscreen ||
-        Boolean(getActiveFullscreenElement())
+        isPlayerElementFullscreen()
       ) {
         pushedFsHistoryRef.current = false;
         void handleExitFullscreen();
@@ -783,7 +796,7 @@ function LocusPlayerStage({
       document.removeEventListener('webkitfullscreenchange', onFsChange);
       window.removeEventListener('popstate', onPopState);
     };
-  }, [handleExitFullscreen, setFullscreen]);
+  }, [handleExitFullscreen, isPlayerElementFullscreen, setFullscreen]);
 
   const isInFullscreenMode = isFullscreen || landscapeFallbackActive;
 
@@ -2083,10 +2096,10 @@ function LocusPlayerStage({
             isInFullscreenMode
               ? 'h-full min-w-0 flex-1'
               : isTheater
-                ? 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[72vh] mx-auto'
+                ? 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[72vh] lg:max-w-[calc(72vh*16/9)] mx-auto'
                 : dataSaverMode
-                  ? 'aspect-video w-full shrink-0 rounded-none max-h-[34dvh] lg:max-h-[48vh] mx-auto'
-                  : 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[64vh] mx-auto',
+                  ? 'aspect-video w-full shrink-0 rounded-none max-h-[34dvh] lg:max-h-[48vh] lg:max-w-[calc(48vh*16/9)] mx-auto'
+                  : 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[68vh] lg:max-w-[calc(68vh*16/9)] mx-auto',
           )}
         >
           {/* Subtle Ambient Blur backdrop for vertical/4:3 videos — never zooms or crops the video */}

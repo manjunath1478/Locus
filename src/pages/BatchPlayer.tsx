@@ -1980,13 +1980,10 @@ export default function BatchPlayerPage({
 
       {/* MAIN SPLIT BODY (3-Region Locked Architecture; Theater mode enables smooth full-stage scrolling) */}
       <div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
-        {/* REGION 2: Left Study Stage */}
+        {/* REGION 2: Left Study Stage — unified YouTube-style smooth scroll on desktop & mobile */}
         <section
           aria-label="Lecture player stage"
-          className={cn(
-            'flex flex-1 min-w-0 min-h-0 flex-col',
-            isTheater ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
-          )}
+          className="flex flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overscroll-contain"
         >
           {/* SUB-REGION 2A: Reserved Fixed Video Player Box (Cinema-framed in Theater mode) */}
           <div
@@ -2054,14 +2051,12 @@ export default function BatchPlayerPage({
             </div>
           </div>
 
-          {/* SUB-REGION 2B: Independently Scrollable Study Details Underneath Video */}
+          {/* SUB-REGION 2B: Study Details Underneath Video (flows naturally in unified left-column scroll) */}
           <div
             data-testid="batchplayer-scrollable-details"
             className={cn(
-              'px-3 py-3 pb-28 md:pb-8 sm:px-5 sm:py-4 space-y-3',
-              isTheater
-                ? 'mx-auto w-full max-w-[1160px] shrink-0'
-                : 'flex-1 min-h-0 overflow-y-auto overscroll-contain',
+              'px-3 py-2.5 pb-10 sm:px-5 sm:py-3 space-y-3 shrink-0',
+              isTheater && 'mx-auto w-full max-w-[1160px]',
             )}
           >
             <LessonActions
