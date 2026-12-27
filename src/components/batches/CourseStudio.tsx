@@ -107,7 +107,6 @@ export function CourseStudio({
     }
   }, [batch]);
   const metadataCacheRef = useRef<Map<string, Lesson[]>>(new Map());
-  const [manualDeadline, setManualDeadline] = useState(Boolean(batch?.target_date));
   useEffect(() => {
     let stale = false;
     const normalizedUrls = urls.trim();
@@ -190,40 +189,11 @@ export function CourseStudio({
     difficulty:
       difficulties[batch?.difficulty === 'beginner' ? 0 : batch?.difficulty === 'advanced' ? 2 : 1],
     budget: 60,
-    deadline: date(13, batch?.target_date),
+    deadline: batch?.target_date ?? '',
     artifacts: [0, 1, 2, 3, 4, 5],
     dna: useAiStore.getState().learningStyleDna,
   }));
   const patch = (p: Partial<Course>) => update({ ...c, ...p });
-  const dynamicCourseDays = useMemo(() => {
-    const dailyMins = Math.max(20, Number(c.budget) || 60);
-    if (source === 0 && metadata.length > 0) {
-      const totalMins = metadata.reduce((sum, l) => sum + Math.max(5, (l.durationSec || 900) / 60), 0);
-      return Math.max(1, Math.ceil(totalMins / dailyMins));
-    }
-    if (source === 1 && videos.length > 0) {
-      const totalMins = videos.reduce((sum, v) => sum + Math.max(5, (v.duration_sec || 900) / 60), 0);
-      return Math.max(1, Math.ceil(totalMins / dailyMins));
-    }
-    if (c.lessons.length > 0) {
-      const totalMins = c.lessons.reduce((sum, l) => sum + Math.max(5, (l.durationSec || 900) / 60), 0);
-      return Math.max(1, Math.ceil(totalMins / dailyMins));
-    }
-    if (source === 2 && topic.trim().length > 0) {
-      const unitLines = topic
-        .split(/\n+|[,;]+/)
-        .map((s) => s.trim())
-        .filter(Boolean).length;
-      const estLessons = Math.max(6, Math.min(40, unitLines * 2));
-      return Math.max(3, Math.ceil((estLessons * 20) / dailyMins));
-    }
-    return Math.max(3, Math.ceil(420 / dailyMins));
-  }, [source, metadata, videos, c.lessons, c.budget, topic]);
-  useEffect(() => {
-    if (manualDeadline) return;
-    const nextDeadline = date(dynamicCourseDays);
-    update((prev) => (prev.deadline === nextDeadline ? prev : { ...prev, deadline: nextDeadline }));
-  }, [dynamicCourseDays, manualDeadline]);
   const restored = useRef(false);
   useEffect(() => {
     if (!prior || restored.current) return;
@@ -305,7 +275,8 @@ export function CourseStudio({
               )
             : []),
       ];
-  const pace = pacing({ deadline: c.deadline, lessons: estimate });
+  const effectiveDeadline = c.deadline || date(13);
+  const pace = pacing({ deadline: effectiveDeadline, lessons: estimate });
   const days = Math.max(
     1,
     Math.ceil(
@@ -316,7 +287,9 @@ export function CourseStudio({
   const finish = new Date();
   finish.setHours(0, 0, 0, 0);
   finish.setDate(finish.getDate() + days - 1);
-  const margin = Math.round((Date.parse(c.deadline + 'T00:00:00') - finish.getTime()) / 86400000);
+  const margin = c.deadline
+    ? Math.round((Date.parse(c.deadline + 'T00:00:00') - finish.getTime()) / 86400000)
+    : 0;
   async function run(label: string, fn: () => Promise<void>) {
     fail('');
     status(label);
@@ -489,9 +462,9 @@ export function CourseStudio({
         role="dialog"
         aria-modal="true"
         aria-label="AI Course Studio"
-        className="liquid-glass study-panel locus-overlay-safe relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden !p-0"
+        className="liquid-glass study-panel locus-overlay-safe relative flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-locus-lg !p-0"
       >
-        <div ref={panel} className="study-stack min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+        <div ref={panel} className="study-stack min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5">
         <header className="study-row justify-between">
           <h2>Create Course · AI Studio</h2>
           {meta && !busy && (
@@ -670,13 +643,13 @@ export function CourseStudio({
                   </span>
                   <div className="flex items-center gap-2">
                     {customCoverUrl ? (
-                      <div className="relative h-10 w-16 shrink-0 overflow-hidden rounded-locus-xs border border-[var(--border-subtle)] bg-black">
-                        <img src={customCoverUrl} alt="Course cover preview" className="h-full w-full object-cover" />
+                      <div className="relative h-10 w-16 shrink-0 rounded-locus-xs border border-[var(--border-subtle)] bg-black">
+                        <img src={customCoverUrl} alt="Course cover preview" className="h-full w-full rounded-locus-xs object-cover" />
                         <button
                           type="button"
                           aria-label="Clear custom cover"
                           onClick={() => setCustomCoverUrl('')}
-                          className="absolute top-0.5 right-0.5 rounded-full bg-black/70 p-0.5 text-white hover:bg-black"
+                          className="!min-h-0 !h-4 !w-4 !p-0 absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/25 hover:bg-black"
                         >
                           <X className="h-2.5 w-2.5" aria-hidden="true" />
                         </button>
@@ -732,22 +705,11 @@ export function CourseStudio({
                       htmlFor="course-studio-deadline-input"
                       className="block text-xs font-medium text-[var(--text-secondary)]"
                     >
-                      Target Date
+                      Target Deadline
                     </label>
-                    {manualDeadline ? (
-                      <button
-                        type="button"
-                        onClick={() => setManualDeadline(false)}
-                        className="text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
-                      >
-                        Auto
-                      </button>
-                    ) : (
-                      <span
-                        data-testid="dynamic-deadline-badge"
-                        className="font-mono text-[10px] text-[var(--accent-primary)]"
-                      >
-                        Auto · {dynamicCourseDays}d
+                    {!c.deadline && (
+                      <span className="text-[10px] font-medium text-[var(--accent-primary)]">
+                        Set your date
                       </span>
                     )}
                   </div>
@@ -755,11 +717,9 @@ export function CourseStudio({
                     id="course-studio-deadline-input"
                     className="h-9 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     type="date"
+                    min={date(0)}
                     value={c.deadline}
-                    onChange={(e) => {
-                      setManualDeadline(true);
-                      patch({ deadline: e.target.value });
-                    }}
+                    onChange={(e) => patch({ deadline: e.target.value })}
                   />
                 </div>
                 <div className="space-y-1.5">

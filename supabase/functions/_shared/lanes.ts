@@ -1,7 +1,19 @@
 export type LumiVoiceLangKey = 'en' | 'hinglish' | 'kanglish' | 'hi' | 'kn';
 
+const SAFE_TEXT_FALLBACK = 'meta/llama-3.3-70b-instruct';
+const SAFE_VISION_FALLBACKS = [
+  'meta/llama-3.2-90b-vision-instruct',
+  'nvidia/llama-3.1-nemotron-nano-vl-8b-v1',
+];
+
 export function lane(
-  body: { mode?: string; voice?: boolean; voiceLang?: LumiVoiceLangKey; max_tokens?: number },
+  body: {
+    mode?: string;
+    voice?: boolean;
+    voiceLang?: LumiVoiceLangKey;
+    max_tokens?: number;
+    hasVision?: boolean;
+  },
   env: (key: string) => string | undefined,
 ) {
   const fast = Boolean(body.voice || body.mode === 'fast');
@@ -9,26 +21,32 @@ export function lane(
   const gemmaExplicit = body.mode === 'gemma';
   const nativeVoice = Boolean(body.voice && (body.voiceLang === 'hi' || body.voiceLang === 'kn'));
 
-  const standard = env('NVIDIA_MODEL')?.trim() || 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-  const gemma = env('NVIDIA_FALLBACK_MODEL')?.trim() || 'google/gemma-4-31b-it';
-  const lightning = env('NVIDIA_FAST_MODEL')?.trim() || 'nvidia/nemotron-3.5-lightning-30b-a3b';
+  const standard = env('NVIDIA_MODEL')?.trim() || 'meta/llama-3.3-70b-instruct';
+  const gemma = env('NVIDIA_FALLBACK_MODEL')?.trim() || 'google/gemma-2-27b-it';
+  const lightning = env('NVIDIA_FAST_MODEL')?.trim() || 'meta/llama-3.1-8b-instruct';
+  const visionPrimary = env('NVIDIA_VISION_MODEL')?.trim() || SAFE_VISION_FALLBACKS[0];
 
   const primary =
-    nativeVoice || gemmaExplicit
-      ? gemma
-      : fast
-        ? lightning
-        : deep
-          ? env('NVIDIA_DEEP_MODEL')?.trim() || 'nvidia/nemotron-3-ultra-550b-a55b'
-          : standard;
+    body.hasVision
+      ? visionPrimary
+      : nativeVoice || gemmaExplicit
+        ? gemma
+        : fast
+          ? lightning
+          : deep
+            ? env('NVIDIA_DEEP_MODEL')?.trim() || 'deepseek-ai/deepseek-r1-distill-llama-70b'
+            : standard;
+
+  const models = body.hasVision
+    ? [...new Set([primary, ...SAFE_VISION_FALLBACKS, standard])]
+    : nativeVoice || gemmaExplicit
+      ? [...new Set([gemma, standard, SAFE_TEXT_FALLBACK])]
+      : [...new Set([primary, standard, gemma, SAFE_TEXT_FALLBACK])];
 
   return {
     fast,
     tokens: body.max_tokens ?? (deep ? 16384 : 8192),
-    models:
-      nativeVoice || gemmaExplicit
-        ? [...new Set([gemma, standard])]
-        : [...new Set([primary, standard, gemma])],
+    models,
   };
 }
 
@@ -36,7 +54,7 @@ export async function requestLane(models: string[], call: (id: string) => Promis
   let usedModel = models[0],
     upstream = await call(usedModel);
   for (const next of models.slice(1)) {
-    if (![404, 410, 503].includes(upstream.status)) break;
+    if (![400, 404, 410, 429, 503].includes(upstream.status)) break;
     await upstream.body?.cancel();
     usedModel = next;
     upstream = await call(next);

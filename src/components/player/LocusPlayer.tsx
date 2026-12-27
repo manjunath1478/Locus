@@ -2113,7 +2113,7 @@ function LocusPlayerStage({
               alt=""
               aria-hidden="true"
               referrerPolicy="no-referrer"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl saturate-125"
+              className="pointer-events-none hidden sm:block absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-2xl saturate-125"
             />
           ) : null}
 

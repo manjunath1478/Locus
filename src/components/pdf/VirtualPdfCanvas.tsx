@@ -245,9 +245,13 @@ function PdfPageSlot({
         if (cancelled) return;
 
         const viewport = page.getViewport({ scale, rotation });
-        // Adaptive DPR prevents 20+ MP canvases at 300-400% zoom while staying crisp
-        const dpr =
-          scale > 2.2
+        // Adaptive DPR prevents 20+ MP canvases at 300-400% zoom and keeps mobile GPUs cool
+        const isMobileDevice = window.innerWidth < 768;
+        const dpr = isMobileDevice
+          ? scale > 2
+            ? 1.1
+            : Math.min(window.devicePixelRatio || 1, 1.35)
+          : scale > 2.2
             ? 1.25
             : scale > 1.5
               ? 1.5

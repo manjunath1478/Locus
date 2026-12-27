@@ -194,6 +194,30 @@ input[type='range']:focus-visible {
   }
 }
 
+/* Mobile Thermal & Battery Guard: drastically cut heavy GPU backdrop-filter blurs
+   and infinite conic-gradient rim shaders on phones to prevent overheating */
+@media (max-width: 767px), (pointer: coarse) {
+  .liquid-glass {
+    --pane: rgba(253, 252, 248, 0.94);
+    -webkit-backdrop-filter: blur(6px) saturate(110%) !important;
+    backdrop-filter: blur(6px) saturate(110%) !important;
+  }
+  [data-mode='extra-dark'] .liquid-glass {
+    --pane: rgba(14, 14, 18, 0.94);
+    -webkit-backdrop-filter: blur(6px) saturate(115%) !important;
+    backdrop-filter: blur(6px) saturate(115%) !important;
+  }
+  .study-panel,
+  .glass-card,
+  .apple-grouped-surface {
+    -webkit-backdrop-filter: blur(6px) !important;
+    backdrop-filter: blur(6px) !important;
+  }
+  .liquid-glass[data-glow='true']::after {
+    animation-duration: 9s;
+  }
+}
+
 .liquid-glass[data-mode-name='Support'] {
   background:
     radial-gradient(ellipse at 5% 15%, #37cbb630, transparent 60%),
