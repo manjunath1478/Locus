@@ -417,6 +417,7 @@ export interface ImportedZipThemeResult {
     focusCta?: string;
   };
   wallpaperBlob?: Blob | null;
+  transitionImageBlob?: Blob | null;
   characterBlob?: Blob | null;
   sceneRecipe?: CinemaSceneRecipe | null;
 }
@@ -438,9 +439,32 @@ export async function extractIconsFromZip(
   file: Blob | ArrayBuffer | Uint8Array,
 ): Promise<ImportedZipThemeResult> {
   const zip = await JSZip.loadAsync(file);
+  let remaining = 256 * 1024 * 1024;
+  const readEntry = (entry: JSZip.JSZipObject, limit = 50 * 1024 * 1024) =>
+    new Promise<ArrayBuffer>((resolve, reject) => {
+      // JSZip exposes the entry stream at runtime but omits it from JSZipObject.
+      const stream = (entry as JSZip.JSZipObject & {
+        internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array>;
+      }).internalStream('uint8array');
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      stream.on('data', bytes => {
+        remaining -= bytes.length;
+        limit -= bytes.length;
+        if (limit < 0 || remaining < 0) {
+          stream.pause();
+          reject(Error('Theme archive exceeds the size limit.'));
+          return;
+        }
+        parts.push(new Uint8Array(bytes));
+      });
+      stream.on('error', reject);
+      stream.on('end', () => resolve(new Blob(parts).arrayBuffer()));
+      stream.resume();
+    });
   const icons: Partial<Record<ThemeIconFileName, Blob>> = {};
   let manifest: ImportedZipThemeResult['manifest'];
   let wallpaperBlob: Blob | null = null;
+  let transitionImageBlob: Blob | null = null;
   let characterBlob: Blob | null = null;
   let sceneRecipe: CinemaSceneRecipe | null = null;
 
@@ -459,7 +483,7 @@ export async function extractIconsFromZip(
     const base = (normalized.split('/').pop() ?? '').toLowerCase();
     if (base === 'theme.json') {
       try {
-        const raw = await entry.async('string');
+        const raw = new TextDecoder().decode(await readEntry(entry, 256 * 1024));
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         manifest = {
           name: typeof parsed.name === 'string' ? parsed.name : undefined,
@@ -488,14 +512,14 @@ export async function extractIconsFromZip(
           );
         }
       } catch {
-        // Ignore invalid manifest JSON
+        throw Error('Invalid theme manifest.');
       }
       continue;
     }
 
     if (base === 'scene.json') {
       try {
-        const raw = await entry.async('string');
+        const raw = new TextDecoder().decode(await readEntry(entry, 256 * 1024));
         const parsed = JSON.parse(raw) as Partial<CinemaSceneRecipe>;
         sceneRecipe = normalizeCinemaSceneRecipe(
           parsed,
@@ -503,26 +527,30 @@ export async function extractIconsFromZip(
           manifest?.secondaryHex,
         );
       } catch {
-        // Ignore invalid scene JSON
+        throw Error('Invalid scene recipe.');
       }
       continue;
     }
 
     if (/^(wallpaper|backdrop)\.(webp|png|jpe?g)$/i.test(base)) {
-      const buf = await entry.async('arraybuffer');
+      const buf = await readEntry(entry);
       wallpaperBlob = new Blob([buf], { type: inferImageMime(base) });
       continue;
     }
 
     if (/^character\.(webp|png|jpe?g)$/i.test(base)) {
-      const buf = await entry.async('arraybuffer');
+      const buf = await readEntry(entry);
       characterBlob = new Blob([buf], { type: inferImageMime(base) });
       continue;
     }
 
+    if (/^transition\.(webp|png|jpe?g)$/i.test(base)) {
+      transitionImageBlob = new Blob([await readEntry(entry)], { type: inferImageMime(base) });
+      continue;
+    }
     const slot = matchIconFileName(normalized);
     if (slot) {
-      const buf = await entry.async('arraybuffer');
+      const buf = await readEntry(entry);
       icons[slot] = new Blob([buf], { type: inferImageMime(normalized) });
     }
   }
@@ -533,6 +561,7 @@ export async function extractIconsFromZip(
     manifest,
     wallpaperBlob,
     characterBlob,
+    transitionImageBlob,
     sceneRecipe,
   };
 }
@@ -563,6 +592,7 @@ export async function exportCustomThemeZip(
     | 'icons'
     | 'wallpaperBlob'
     | 'characterBlob'
+    | 'transitionImageBlob'
     | 'sceneRecipe'
   >,
 ): Promise<Blob> {
@@ -591,7 +621,7 @@ export async function exportCustomThemeZip(
   for (const slot of ALL_CUSTOM_ICON_ORDER) {
     const blob = theme.icons[slot];
     if (blob && iconsFolder) {
-      const ext = blob.type === 'image/png' ? 'png' : 'webp';
+      const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/jpeg' ? 'jpg' : 'webp';
       iconsFolder.file(`${slot}.${ext}`, blob);
     }
   }
@@ -616,6 +646,11 @@ export async function exportCustomThemeZip(
     zip.file(`character.${charExt}`, theme.characterBlob);
   }
 
+  if (theme.transitionImageBlob) {
+    const blob = theme.transitionImageBlob;
+    const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+    zip.file(`transition.${ext}`, blob);
+  }
   return zip.generateAsync({ type: 'blob' });
 }
 
@@ -625,7 +660,9 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   link.href = url;
   link.download = filename;
   document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  try { link.click(); }
+  finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
 }

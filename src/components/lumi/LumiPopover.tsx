@@ -59,6 +59,7 @@ interface ChatTurn {
   steps?: ActionFeedStep[];
   automationPlan?: Preview;
   confirmAction?: PlannedLumiAction;
+  pendingRemainingActions?: PlannedLumiAction[];
   confirmResolved?: 'confirmed' | 'cancelled';
   disambiguation?: LumiDisambiguationPrompt;
   undoAction?: {
@@ -306,6 +307,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
       const ctx = createExecutionContext(navigateHref);
       const report = await executeLumiActions(planned, ctx, {
         allowDestructive,
+        confirmMutations: !allowDestructive,
         onStepUpdate: (steps) => setLiveSteps(steps),
       });
       setLiveSteps([]);
@@ -317,6 +319,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
                 ...t,
                 steps: report.steps,
                 confirmAction: report.pendingConfirmAction,
+                pendingRemainingActions: report.pendingRemainingActions,
                 undoAction:
                   report.mutatedSummary && report.undoAll
                     ? {
@@ -334,6 +337,48 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
     [navigateHref],
   );
 
+  const handleConfirmDestructive = useCallback(
+    async (turn: ChatTurn, approved: boolean) => {
+      if (!turn.confirmAction) return;
+      if (!approved) {
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === turn.id
+              ? {
+                  ...t,
+                  confirmResolved: 'cancelled',
+                  content: 'Cancelled — nothing was changed.',
+                }
+              : t,
+          ),
+        );
+        setRuntimeState(idleVoiceState());
+        if (liveVoiceCall) {
+          speakResponse('Cancelled — nothing was changed.', undefined, undefined, true);
+        }
+        return;
+      }
+
+      setTurns((prev) =>
+        prev.map((t) => (t.id === turn.id ? { ...t, confirmResolved: 'confirmed' } : t)),
+      );
+      const batchToRun = [turn.confirmAction, ...(turn.pendingRemainingActions ?? [])];
+      const report = await runActionBatch(batchToRun, turn.id, true);
+      const failed = report.steps.filter((s) => s.status === 'failed');
+      const summary = failed.length
+        ? `Could not complete: ${failed[0].detail}`
+        : report.mutatedSummary || 'Done.';
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === turn.id ? { ...t, content: summary, isError: failed.length > 0 } : t,
+        ),
+      );
+      setRuntimeState(idleVoiceState());
+      speakResponse(summary, undefined, undefined, liveVoiceCall);
+    },
+    [idleVoiceState, liveVoiceCall, runActionBatch, speakResponse],
+  );
+
   const handleSend = useCallback(
     async (rawText: string, opts: { fromVoice?: boolean } = {}) => {
       const text = rawText.trim();
@@ -341,6 +386,24 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
 
       stopAllAudioAndListening();
       setOfflineRetryPrompt(null);
+
+      const pendingTurn = [...turns]
+        .reverse()
+        .find((t) => t.role === 'assistant' && t.confirmAction && !t.confirmResolved);
+      if (pendingTurn?.confirmAction) {
+        const norm = text.toLowerCase().replace(/[.!?,]/g, '').trim();
+        const isApprove = /^(yes|yeah|yep|confirm|do it|go ahead|proceed|ok|okay|sure|haan|ha|houdu|apply|create it|save it)$/i.test(norm);
+        const isCancel = /^(no|nope|cancel|stop|dont|don't|nahi|beda|abort|never mind|skip)$/i.test(norm);
+        if (isApprove || isCancel) {
+          setInput('');
+          await handleConfirmDestructive(pendingTurn, isApprove);
+          return;
+        }
+        setTurns((prev) =>
+          prev.map((t) => (t.id === pendingTurn.id ? { ...t, confirmResolved: 'cancelled' } : t)),
+        );
+      }
+
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -396,7 +459,8 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
         let finalTts = tier1.ttsText;
 
         if (report.pendingConfirmAction) {
-          finalDisplay = `Confirm before I ${report.pendingConfirmAction.label?.toLowerCase() || 'make this change'}.`;
+          const summary = report.pendingConfirmSummary || report.pendingConfirmAction.label || 'make this change';
+          finalDisplay = `Confirm: ${summary}? Say "Yes" to proceed or "Cancel".`;
           finalSpoken = finalDisplay;
           finalTts = finalDisplay;
         } else if (failedSteps.length > 0) {
@@ -516,6 +580,16 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
         if (mode === 'Co-Pilot' && tier2.actions.length > 0) {
           const report = await runActionBatch(tier2.actions, assistantId, false);
           if (controller.signal.aborted) return;
+          if (report.pendingConfirmAction) {
+            const summary = report.pendingConfirmSummary || report.pendingConfirmAction.label || 'make this change';
+            const confirmPrompt = `Confirm: ${summary}? Say "Yes" to proceed or "Cancel".`;
+            setTurns((prev) =>
+              prev.map((t) => (t.id === assistantId ? { ...t, content: confirmPrompt } : t)),
+            );
+            speakResponse(confirmPrompt, confirmPrompt, confirmPrompt, Boolean(opts.fromVoice || liveVoiceCall));
+            setRuntimeState((prev) => (prev === 'speaking' ? 'speaking' : idleVoiceState()));
+            return;
+          }
           const failed = report.steps.filter((s) => s.status === 'failed');
           if (failed.length > 0) {
             const honestMsg = `${tier2.reply ? `${tier2.reply} ` : ''}(${failed
@@ -649,40 +723,7 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
     setRuntimeState('listening');
   };
 
-  const handleConfirmDestructive = async (turn: ChatTurn, approved: boolean) => {
-    if (!turn.confirmAction) return;
-    if (!approved) {
-      setTurns((prev) =>
-        prev.map((t) =>
-          t.id === turn.id
-            ? {
-                ...t,
-                confirmResolved: 'cancelled',
-                content: 'Cancelled — nothing was changed.',
-              }
-            : t,
-        ),
-      );
-      setRuntimeState('ready');
-      return;
-    }
 
-    setTurns((prev) =>
-      prev.map((t) => (t.id === turn.id ? { ...t, confirmResolved: 'confirmed' } : t)),
-    );
-    const report = await runActionBatch([turn.confirmAction], turn.id, true);
-    const failed = report.steps.filter((s) => s.status === 'failed');
-    const summary = failed.length
-      ? `Could not complete: ${failed[0].detail}`
-      : report.mutatedSummary || 'Done.';
-    setTurns((prev) =>
-      prev.map((t) =>
-        t.id === turn.id ? { ...t, content: summary, isError: failed.length > 0 } : t,
-      ),
-    );
-    setRuntimeState('ready');
-    speakResponse(summary, undefined, undefined, liveVoiceCall);
-  };
 
   if (!open || typeof document === 'undefined') return null;
 

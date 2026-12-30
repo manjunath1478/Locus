@@ -55,7 +55,6 @@ import type {
 export type { BatchSyncState, MicroRecallEntry } from '@/lib/batchPersistence';
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB per-file cap
-const MAX_CLIENT_IMPORT_PAGES = 40;
 
 interface EdgeExtractedVideo {
   youtubeId: string;
@@ -507,6 +506,7 @@ interface BatchState {
     urlOrId: string,
     workspaceIds: string[],
     onProgress?: (info: { fetchedCount: number; page: number }) => void,
+    signal?: AbortSignal,
   ) => Promise<PlaylistImportResult>;
   syncPlaylist: (batchId: string) => Promise<number>;
   resumePlaylistImport: (batchId: string) => Promise<ResumePlaylistImportResult>;
@@ -700,12 +700,18 @@ export const useBatchStore = create<BatchState>((set, get) => {
     return Boolean(isSupabaseConfigured && !s.isDemoMode && s.ownerUserId);
   };
 
+  const active = new Map<string, PendingSyncOp['run']>();
   const syncRemoteOp = async (
     opId: string,
     label: string,
     run: PendingSyncOp['run'],
   ): Promise<boolean> => {
     if (!canSyncRemote()) return true;
+    const owner = get().ownerUserId;
+    active.set(opId, run);
+    // A newer write supersedes an older queued retry of this operation.
+    if (pendingOpsMap.get(opId)?.run !== run) pendingOpsMap.delete(opId);
+    const current = () => active.get(opId) === run && owner === get().ownerUserId && canSyncRemote();
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     if (isOffline) {
       pendingOpsMap.set(opId, { id: opId, label, run });
@@ -720,6 +726,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
     set({ syncState: 'saving' });
     try {
       const { error } = await run();
+      if (!current()) return false;
       if (!error) {
         pendingOpsMap.delete(opId);
         set((s) => ({
@@ -754,6 +761,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
       });
       return false;
     } catch (err) {
+      if (!current()) return false;
       pendingOpsMap.set(opId, { id: opId, label, run });
       set({
         syncState:
@@ -762,31 +770,40 @@ export const useBatchStore = create<BatchState>((set, get) => {
         pendingSyncCount: pendingOpsMap.size,
       });
       return false;
+    } finally {
+      if (current()) active.delete(opId);
     }
   };
 
   // Serialize replace operations, including retries, so a second save cannot
   // delete a first save's module IDs while its video chunks are in flight.
   const DELETED_COURSES_KEY = 'locus_deleted_courses_v1';
-  const deletedCourses = new Set<string>(
-    (() => {
-      try {
-        const raw = localStorage.getItem(DELETED_COURSES_KEY);
-        const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-        return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-      } catch {
-        return [];
-      }
-    })(),
-  );
-  const persistDeletedCourses = () => {
-    try {
-      localStorage.setItem(DELETED_COURSES_KEY, JSON.stringify(Array.from(deletedCourses).slice(-200)));
-    } catch {
-      // Ignore quota errors
-    }
+  const readDeleted = () => {
+    const parsed: unknown = JSON.parse(localStorage.getItem(DELETED_COURSES_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) throw Error('Invalid course deletion queue.');
+    return new Set(parsed.filter((v): v is string => typeof v === 'string'));
   };
+  // Keep a session fence even after acknowledgement for reads started before the DELETE.
+  const deletedCourses = new Set<string>();
   const writes = new Map<string, Promise<unknown>>();
+  const serialize = async <T,>(id: string, run: () => Promise<T>) => {
+    const next = (writes.get(id) ?? Promise.resolve()).catch(() => {}).then(run);
+    writes.set(id, next);
+    try { return await next; }
+    finally { if (writes.get(id) === next) writes.delete(id); }
+  };
+  const queueDelete = (owner: string, id: string) => {
+    const key = owner + ':' + id;
+    deletedCourses.add(key);
+    return syncRemoteOp('delete-course:' + id, 'Delete course', () => serialize(id, async () => {
+      if (get().ownerUserId !== owner || !canSyncRemote() || !readDeleted().has(key)) return { error: null };
+      await deleteRemoteCourse(supabase, id, owner);
+      const pending = readDeleted();
+      pending.delete(key);
+      localStorage.setItem(DELETED_COURSES_KEY, JSON.stringify([...pending]));
+      return { error: null };
+    }));
+  };
   const syncBatchModulesAndPositions = (batchId: string) => {
     const state = get(),
       batch = state.batches[batchId];
@@ -805,30 +822,21 @@ export const useBatchStore = create<BatchState>((set, get) => {
     persistSnapshot();
     if (!owner || !canSyncRemote()) return;
     void syncRemoteOp('curriculum:' + batchId, 'Save curriculum order', async () => {
-      const previous = writes.get(batchId) ?? Promise.resolve();
-      const next = previous
-        .catch(() => {})
-        .then(() => {
-          const current = get(),
-            latest = current.batches[batchId];
-          if (!latest || current.ownerUserId !== owner || !canSyncRemote())
-            return { error: null };
-          return writeCurriculum(
-            supabase,
-            reconcileCurriculum(
-              batchId,
-              owner,
-              latest.modules ?? [],
-              current.videosByBatch[batchId] ?? [],
-            ),
-          );
-        });
-      writes.set(batchId, next);
-      try {
-        return await next;
-      } finally {
-        if (writes.get(batchId) === next) writes.delete(batchId);
-      }
+      return serialize(batchId, async () => {
+        const current = get(),
+          latest = current.batches[batchId];
+        if (!latest || current.ownerUserId !== owner || !canSyncRemote())
+          return { error: null };
+        return writeCurriculum(
+          supabase,
+          reconcileCurriculum(
+            batchId,
+            owner,
+            latest.modules ?? [],
+            current.videosByBatch[batchId] ?? [],
+          ),
+        );
+      });
     });
   };
 
@@ -856,6 +864,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
     resetBatches: () => {
       revokeObjectUrls(get().localVideoUrls);
       pendingOpsMap.clear();
+      active.clear();
       inFlightPrimaryKey = null;
       inFlightSecondaryKey = null;
       secondaryHydratedUserId = null;
@@ -900,6 +909,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
         return;
       }
       for (const op of ops) {
+        if (get().ownerUserId !== s.ownerUserId || pendingOpsMap.get(op.id) !== op) continue;
         await syncRemoteOp(op.id, op.label, op.run);
       }
     },
@@ -1008,6 +1018,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
       if (accountChanged) {
         revokeObjectUrls(prevState.localVideoUrls);
         pendingOpsMap.clear();
+        active.clear();
         inFlightPrimaryKey = null;
         inFlightSecondaryKey = null;
         secondaryHydratedUserId = null;
@@ -1050,7 +1061,23 @@ export const useBatchStore = create<BatchState>((set, get) => {
         return;
       }
 
+      let pendingDeletes: string[];
+      try {
+        pendingDeletes = [...readDeleted()].filter(k => k.startsWith(userId + ':'));
+      } catch {
+        set({ syncState: 'error', syncError: 'Cannot read pending course deletions. Check browser storage and retry sync.', isLoading: false });
+        return;
+      }
       inFlightPrimaryKey = primaryKey;
+      for (const key of pendingDeletes) deletedCourses.add(key);
+      if (scopedCached) {
+        scopedCached.batchOrder = scopedCached.batchOrder.filter(id => !deletedCourses.has(userId + ':' + id));
+        for (const id of Object.keys(scopedCached.batches)) {
+          if (!deletedCourses.has(userId + ':' + id)) continue;
+          delete scopedCached.batches[id];
+          delete scopedCached.videosByBatch[id];
+        }
+      }
 
       // Stage A for authenticated live account: paint scoped cache immediately
       set({
@@ -1074,18 +1101,31 @@ export const useBatchStore = create<BatchState>((set, get) => {
       });
 
       try {
+        for (const key of pendingDeletes) {
+          if (get().ownerUserId !== userId || get().isDemoMode) return;
+          await queueDelete(userId, key.slice(userId.length + 1));
+        }
         // Stage B: Essential catalog & playback data only (non-blocking for notes/recalls/revision)
+        // Supabase limits each result page. A single large playlist can exceed that limit.
+        const fetchLectures = async () => {
+          const videos: BatchVideo[] = [];
+          const signal = AbortSignal.timeout(45_000);
+          for (;;) {
+            const page = await supabase.from('batch_videos').select('*')
+              .eq('user_id', userId).order('position').order('id')
+              .range(videos.length, videos.length + 499).abortSignal(signal);
+            if (page.error) return page;
+            videos.push(...page.data);
+            if (page.data.length < 500 || get().ownerUserId !== userId) return { data: videos, error: null };
+          }
+        };
         const [batchesRes, videosRes, modulesRes] = await Promise.all([
           supabase
             .from('batches')
             .select('*')
             .eq('user_id', userId)
             .order('updated_at', { ascending: false }),
-          supabase
-            .from('batch_videos')
-            .select('*')
-            .eq('user_id', userId)
-            .order('position', { ascending: true }),
+          fetchLectures(),
           supabase
             .from('batch_modules')
             .select('*')
@@ -1098,8 +1138,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
           return;
         }
 
-        if (batchesRes.error) {
-          const missingSchema = isSchemaMigrationMissingError(batchesRes.error);
+        const loadError = batchesRes.error ?? videosRes.error;
+        if (loadError) {
+          const missingSchema = isSchemaMigrationMissingError(loadError);
           const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
           set({
             isDemoMode: false,
@@ -1110,7 +1151,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
             syncState: missingSchema ? 'migration-pending' : isOffline ? 'offline' : 'error',
             syncError: missingSchema
               ? 'Database tables are awaiting migration — showing locally cached courses.'
-              : `Could not sync courses from cloud: ${batchesRes.error.message}`,
+              : `Could not sync courses from cloud: ${loadError.message}`,
           });
           return;
         }
@@ -1179,7 +1220,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
 
         const videosByBatch: Record<string, BatchVideo[]> = {};
         const cachedVideosById = new Map<string, BatchVideo>();
-        for (const list of Object.values(scopedCached?.videosByBatch ?? {})) {
+        for (const list of Object.values(get().videosByBatch)) {
           for (const v of list) cachedVideosById.set(v.id, v);
         }
         for (const v of videosRes.data ?? []) {
@@ -1187,6 +1228,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
           const cachedVid = cachedVideosById.get(v.id);
           const mergedVideo: BatchVideo = {
             ...v,
+            ...(cachedVid && Date.parse(cachedVid.updated_at) > Date.parse(v.updated_at)
+              ? { last_watched_sec: cachedVid.last_watched_sec, updated_at: cachedVid.updated_at }
+              : {}),
             completed_at: v.is_completed ? v.completed_at ?? cachedVid?.completed_at ?? v.updated_at : null,
             original_position:
               v.original_position ?? cachedVid?.original_position ?? v.position,
@@ -1215,8 +1259,8 @@ export const useBatchStore = create<BatchState>((set, get) => {
           isLoaded: true,
           isLoading: false,
           migrationPending,
-          syncState: migrationPending ? 'migration-pending' : 'saved',
-          syncError: videosRes.error?.message ?? null,
+          syncState: pendingOpsMap.size ? get().syncState : migrationPending ? 'migration-pending' : 'saved',
+          syncError: pendingOpsMap.size ? get().syncError : modulesRes.error?.message ?? null,
         });
         persistSnapshot({ ownerUserId: userId });
 
@@ -1241,7 +1285,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
       }
     },
 
-    importYouTubeBatch: async (urlOrId, workspaceIds, onProgress) => {
+    importYouTubeBatch: async (urlOrId, workspaceIds, onProgress, signal) => {
       const parsed = parseYouTubeInput(urlOrId);
       if (!parsed.isValid) {
         return {
@@ -1260,12 +1304,12 @@ export const useBatchStore = create<BatchState>((set, get) => {
       let importWarning: string | null = null;
       let totalExpected: number | null = null;
 
-      // Primary path: call Supabase Edge Function `youtube-playlist` with transparent pagination (B-16)
+      // Fetch once. The Edge Function batches pages and returns a resumable cursor.
       if (isSupabaseConfigured) {
         try {
           const { data, error } = await supabase.functions.invoke<EdgePlaylistResponse>(
             'youtube-playlist',
-            { body: { urlOrId: urlOrId.trim() } },
+            { body: { urlOrId: urlOrId.trim() }, timeout: 30_000, signal },
           );
           if (!error && data && Array.isArray(data.videos) && data.videos.length > 0) {
             const seenIds = new Set<string>();
@@ -1290,52 +1334,10 @@ export const useBatchStore = create<BatchState>((set, get) => {
                 : null;
             onProgress?.({ fetchedCount: allVideos.length, page: 1 });
 
-            let nextToken = data.nextPageToken ?? null;
-            let pageLoop = 0;
-            while (nextToken && pageLoop < MAX_CLIENT_IMPORT_PAGES) {
-              pageLoop += 1;
-              const prevToken = nextToken;
-              const pageRes = await supabase.functions.invoke<EdgePlaylistResponse>(
-                'youtube-playlist',
-                { body: { urlOrId: urlOrId.trim(), pageToken: nextToken } },
-              );
-              if (
-                pageRes.error ||
-                !pageRes.data ||
-                !Array.isArray(pageRes.data.videos) ||
-                pageRes.data.videos.length === 0
-              ) {
-                remainingCursor = prevToken;
-                isPartial = true;
-                importWarning = `Imported ${allVideos.length} lectures before pagination paused. Use "Load More Lectures" to resume.`;
-                break;
-              }
-              const added = appendUnique(pageRes.data.videos);
-              onProgress?.({ fetchedCount: allVideos.length, page: pageLoop + 1 });
-              nextToken = pageRes.data.nextPageToken ?? null;
-              if (!nextToken) {
-                break;
-              }
-              if (nextToken === prevToken || added === 0) {
-                remainingCursor = nextToken;
-                isPartial = true;
-                importWarning = `Imported ${allVideos.length} lectures; more items may exist on YouTube.`;
-                break;
-              }
-            }
-
-            if (nextToken && pageLoop >= MAX_CLIENT_IMPORT_PAGES) {
-              remainingCursor = nextToken;
-              isPartial = true;
-              importWarning = `Imported first ${allVideos.length} lectures (page cap reached). Use "Load More Lectures" to continue.`;
-            } else if (data.isPartial || (totalExpected && allVideos.length < totalExpected)) {
-              isPartial = true;
-              remainingCursor = remainingCursor ?? data.nextPageToken ?? null;
-              importWarning =
-                importWarning ??
-                data.warning ??
-                `Imported ${allVideos.length}${totalExpected ? ` of ${totalExpected}` : ''} lectures.`;
-            }
+            remainingCursor = data.nextPageToken ?? null;
+            isPartial = Boolean(data.isPartial || remainingCursor);
+            importWarning = data.warning ?? (isPartial
+              ? `Imported ${allVideos.length} lectures. Review the playlist for missing items.` : null);
 
             extracted = {
               ...data,
@@ -1354,10 +1356,11 @@ export const useBatchStore = create<BatchState>((set, get) => {
       }
 
       // Graceful real-data fallback for single videos via official YouTube oEmbed (CORS-friendly)
-      if (!extracted && parsed.videoId) {
+      if (!signal?.aborted && !extracted && parsed.videoId) {
         try {
           const oembedRes = await fetch(
             `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${parsed.videoId}`)}&format=json`,
+            { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000) },
           );
           if (oembedRes.ok) {
             const oembed = (await oembedRes.json()) as {
@@ -1389,7 +1392,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
         }
       }
 
-      if (!extracted) {
+      if (signal?.aborted || state.ownerUserId !== get().ownerUserId)
+        return { batch: null, error: 'Import cancelled.' };
+      if (!extracted?.videos.length) {
         return {
           batch: null,
           error:
@@ -1480,7 +1485,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
             import_total_expected: totalExpected,
             import_is_partial: isPartial,
           };
+          createdVideos = createdVideos.map(v => ({ ...v, batch_id: createdBatch.id }));
           const rows = extracted.videos.map((v, idx) => ({
+            id: createdVideos[idx].id,
             user_id: state.ownerUserId as string,
             batch_id: savedBatchRes.data.id,
             source_type: 'youtube' as const,
@@ -1513,11 +1520,14 @@ export const useBatchStore = create<BatchState>((set, get) => {
             }
           }
           if (savedAll.length > 0) {
-            createdVideos = savedAll;
+            const saved = new Map(savedAll.map(v => [v.id, v]));
+            createdVideos = createdVideos.map(v => saved.get(v.id) ?? v);
           }
         }
       }
 
+      if (state.ownerUserId !== get().ownerUserId || state.isDemoMode !== get().isDemoMode)
+        return { batch: null, error: 'Account changed. Refresh your courses.' };
       set((s) => ({
         batches: { [createdBatch.id]: createdBatch, ...s.batches },
         batchOrder: [createdBatch.id, ...s.batchOrder.filter((id) => id !== createdBatch.id)],
@@ -1562,7 +1572,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
       for (let i=0;i<added.length;i+=200) {
         const rows=added.slice(i,i+200);
         await syncRemoteOp('playlist:'+rows[0].id,'Save new playlist lessons',async()=>{
-          const {error}=await supabase.from('batch_videos').upsert(rows,{onConflict:'id',ignoreDuplicates:true});
+          if (get().ownerUserId !== owner || !get().batches[batchId]) return {error:null};
+          const {error}=await serialize(batchId, async () =>
+            supabase.from('batch_videos').upsert(rows,{onConflict:'id',ignoreDuplicates:true}));
           return {error};
         });
       }
@@ -1606,6 +1618,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
           const res = await supabase.functions.invoke<EdgePlaylistResponse>(
             'youtube-playlist',
             {
+              timeout: 30_000,
               body: {
                 urlOrId: batch.playlist_id,
                 ...(cursor ? { pageToken: cursor } : {}),
@@ -1649,6 +1662,8 @@ export const useBatchStore = create<BatchState>((set, get) => {
 
       const now = new Date().toISOString();
       const userId = state.ownerUserId ?? 'local-guest';
+      if (state.ownerUserId !== get().ownerUserId || get().batches[batchId]?.playlist_id !== batch.playlist_id)
+        return { addedCount: 0, isPartial: true, warning: null, error: 'Course changed during import.' };
       const basePos = existingVideos.length;
       let appendedVideos: BatchVideo[] = newlyFetched.map((v, idx) => ({
         id: makeUuid(),
@@ -1671,6 +1686,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
 
       if (appendedVideos.length > 0 && canSyncRemote() && state.ownerUserId) {
         const rows = appendedVideos.map((v) => ({
+          id: v.id,
           user_id: state.ownerUserId as string,
           batch_id: batchId,
           source_type: 'youtube' as const,
@@ -1681,10 +1697,11 @@ export const useBatchStore = create<BatchState>((set, get) => {
         }));
         const savedAll: BatchVideo[] = [];
         for (let i = 0; i < rows.length; i += 200) {
-          const { data: chunk } = await supabase
+          const { data: chunk, error } = await supabase
             .from('batch_videos')
             .insert(rows.slice(i, i + 200))
             .select('*');
+          if (error) set({ syncState: 'error', syncError: 'Lectures saved locally. ' + error.message });
           if (chunk) {
             savedAll.push(
               ...chunk.map((r) => ({
@@ -1695,7 +1712,8 @@ export const useBatchStore = create<BatchState>((set, get) => {
             );
           }
         }
-        if (savedAll.length > 0) appendedVideos = savedAll;
+        const saved = new Map(savedAll.map(v => [v.id, v]));
+        appendedVideos = appendedVideos.map(v => saved.get(v.id) ?? v);
       }
 
       const stillPartial = Boolean(nextCursor);
@@ -1766,6 +1784,8 @@ export const useBatchStore = create<BatchState>((set, get) => {
       }
 
       const state = get();
+      if (targetBatchId && !state.batches[targetBatchId])
+        return { batch: null, video: null, error: 'Course unavailable. Refresh your courses.' };
       const userId = state.ownerUserId ?? 'local-guest';
       const now = new Date().toISOString();
       const cleanTitle =
@@ -1906,7 +1926,12 @@ export const useBatchStore = create<BatchState>((set, get) => {
         createdVideo = { ...createdVideo, local_asset_id: null };
       }
 
-      const finalBatch = targetBatch;
+      if (get().ownerUserId !== state.ownerUserId || (targetBatchId && !get().batches[targetBatchId])) {
+        URL.revokeObjectURL(localUrl);
+        if (savedAsset.ok) await d.local_video_assets.delete(localAssetId);
+        return { batch: null, video: null, error: 'Course or account changed during upload.' };
+      }
+      const finalBatch = get().batches[targetBatch.id] ?? targetBatch;
       set((s) => ({
         batches: { ...s.batches, [finalBatch.id]: finalBatch },
         batchOrder: s.batchOrder.includes(finalBatch.id)
@@ -1962,17 +1987,24 @@ export const useBatchStore = create<BatchState>((set, get) => {
       const owner = state.ownerUserId;
       if (!batch) throw Error('Course unavailable. Reload the course list.');
       const effectiveOwner = owner || batch.user_id || 'guest_default';
-      if (!state.isDemoMode && canSyncRemote() && navigator.onLine && batch.user_id === effectiveOwner) {
-        await writes.get(batchId)?.catch(() => {});
-        await deleteRemoteCourse(supabase, batchId, effectiveOwner);
+      const isLocalOnlyCourse =
+        !isUuidString(batchId) ||
+        !batch.user_id ||
+        batch.user_id === 'guest_default' ||
+        batch.user_id === 'demo-user';
+      const remote = canSyncRemote() && !isLocalOnlyCourse;
+      if (remote) {
+        if (isUuidString(batch.user_id) && isUuidString(effectiveOwner) && batch.user_id !== effectiveOwner) {
+          throw Error('Course belongs to another account. Refresh your courses.');
+        }
+        try {
+          const pending = readDeleted();
+          pending.add(effectiveOwner + ':' + batchId);
+          localStorage.setItem(DELETED_COURSES_KEY, JSON.stringify([...pending]));
+        } catch {
+          throw Error('Cannot queue deletion. Free browser storage and retry. Your course is unchanged.');
+        }
       }
-      deletedCourses.add(effectiveOwner + ':' + batchId);
-      if (batch.user_id && batch.user_id !== effectiveOwner) {
-        deletedCourses.add(batch.user_id + ':' + batchId);
-      }
-      persistDeletedCourses();
-      if (get().ownerUserId !== owner || get().isDemoMode !== state.isDemoMode)
-        return 'Account changed. Refresh your courses.';
       const latest = get();
       const videosToRemove = latest.videosByBatch[batchId] ?? [];
       const urlsToRevoke: Record<string, string> = {};
@@ -1983,14 +2015,17 @@ export const useBatchStore = create<BatchState>((set, get) => {
       revokeObjectUrls(urlsToRevoke);
       const removedIds = new Set(videosToRemove.map((v) => v.id));
       const removedKeys = new Set([batchId, ...removedIds]);
-      for (const key of pendingOpsMap.keys()) {
+      for (const key of new Set([...pendingOpsMap.keys(), ...active.keys()])) {
         if (
           key
             .split(':')
             .slice(1)
             .some((id) => removedKeys.has(id))
         )
+        {
           pendingOpsMap.delete(key);
+          active.delete(key);
+        }
       }
 
       set((s) => {
@@ -2017,6 +2052,9 @@ export const useBatchStore = create<BatchState>((set, get) => {
               ([key]) => !key.startsWith(batchId + ':'),
             ),
           ),
+          revisionQueue: s.revisionQueue.filter(
+            (item) => !Array.from(removedKeys).some((key) => item.deep_link.includes(key)),
+          ),
           videosByBatch: nextVideos,
           upNextBatchIds: s.upNextBatchIds.filter((id) => id !== batchId),
           localVideoUrls: nextLocalUrls,
@@ -2024,8 +2062,40 @@ export const useBatchStore = create<BatchState>((set, get) => {
       });
       persistSnapshot();
 
+      const confirmation = remote ? queueDelete(effectiveOwner, batchId) : Promise.resolve(true);
       useScheduleStore.getState().upsertBatchGeneratedBlocks(batchId, []);
+
+      // Purge only course-scoped browser caches (localStorage / sessionStorage)
       try {
+        const playlistId =
+          typeof batch.playlist_id === 'string' && batch.playlist_id.trim().length >= 10
+            ? batch.playlist_id.trim()
+            : '';
+        const purgeStorage = (storage: Storage | undefined) => {
+          if (!storage) return;
+          const keysToRemove: string[] = [];
+          for (let i = 0; i < storage.length; i += 1) {
+            const k = storage.key(i);
+            if (!k || k === DELETED_COURSES_KEY) continue;
+            if (
+              k.includes(batchId) ||
+              (playlistId && k.includes(playlistId))
+            ) {
+              keysToRemove.push(k);
+            }
+          }
+          for (const k of keysToRemove) storage.removeItem(k);
+        };
+        if (typeof window !== 'undefined') {
+          purgeStorage(window.localStorage);
+          purgeStorage(window.sessionStorage);
+        }
+      } catch {
+        // Non-fatal storage cleanup
+      }
+
+      try {
+        const embeddingIds = [batchId, ...removedIds];
         await d.transaction(
           'rw',
           [
@@ -2033,6 +2103,11 @@ export const useBatchStore = create<BatchState>((set, get) => {
             d.topicMastery,
             d.lessonStudyKits,
             d.local_video_assets,
+            d.video_screenshots,
+            d.code_lab_files,
+            d.code_lab_snapshots,
+            d.code_studio_workspaces,
+            d.aiEmbeddings,
             d.localAiJobQueue,
           ],
           async () => {
@@ -2040,6 +2115,17 @@ export const useBatchStore = create<BatchState>((set, get) => {
             await d.topicMastery.where('batchId').equals(batchId).delete();
             await d.lessonStudyKits.where('batchId').equals(batchId).delete();
             await d.local_video_assets.where('batchId').equals(batchId).delete();
+            await d.video_screenshots.where('batchId').equals(batchId).delete();
+            const codeFiles = await d.code_lab_files.where('batchId').equals(batchId).toArray();
+            if (codeFiles.length > 0) {
+              const fileIds = codeFiles.map((f) => f.id);
+              await d.code_lab_snapshots.where('fileId').anyOf(fileIds).delete();
+              await d.code_lab_files.where('batchId').equals(batchId).delete();
+            }
+            await d.code_studio_workspaces.delete(batchId);
+            if (embeddingIds.length > 0) {
+              await d.aiEmbeddings.where('sourceId').anyOf(embeddingIds).delete();
+            }
             await d.localAiJobQueue
               .filter(
                 (job) =>
@@ -2053,7 +2139,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
       } catch {
         return 'Course deleted. Some locally cached course data could not be removed.';
       }
-      return undefined;
+      return await confirmation ? undefined : 'Deleted locally. Cloud deletion queued. Check your connection or account and retry sync.';
     },
 
     updateVideoProgress: async (batchId, videoId, lastWatchedSec, isCompleted, options) => {
@@ -2129,7 +2215,8 @@ export const useBatchStore = create<BatchState>((set, get) => {
           patch.duration_sec = finalDurationSec;
         }
 
-        void syncRemoteOp(`progress:${videoId}`, 'Save lecture progress', async () => {
+        void syncRemoteOp(`progress:${videoId}`, 'Save lecture progress', async () => serialize('progress:' + videoId, async () => {
+          if (!get().batches[batchId] || get().ownerUserId !== s.ownerUserId) return { error: null };
           const extendedPatch: Partial<BatchVideo> = {
             ...patch,
             watched_seconds: finalWatchedSeconds,
@@ -2147,7 +2234,7 @@ export const useBatchStore = create<BatchState>((set, get) => {
             return { error: fallbackRes.error };
           }
           return { error: firstRes.error };
-        });
+        }));
       }
     },
 
@@ -2646,7 +2733,10 @@ export const useBatchStore = create<BatchState>((set, get) => {
         const title = item.title.trim();
         if (!title) continue;
         const existing = item.appendTo ? state.batches[item.appendTo] : undefined;
+        if (item.appendTo && !existing) throw Error('Course unavailable. Refresh your courses.');
         const batchId = existing?.id ?? item.studioId ?? makeUuid();
+        if (!state.isDemoMode && deletedCourses.has(userId + ':' + batchId))
+          throw Error('This course was deleted. Import it as a new course.');
         const offset = existing ? (state.videosByBatch[batchId]?.length ?? 0) : 0;
         const firstYt = item.lectures.find((l) => l.youtubeId)?.youtubeId ?? null;
         const batch: Batch = existing ?? {
@@ -2686,6 +2776,15 @@ export const useBatchStore = create<BatchState>((set, get) => {
       if (createdBatches.length === 0) return 0;
 
       const removedBatchIds: string[] = [];
+      if (mode === 'replace' && canSyncRemote()) {
+        const retained = new Set(createdBatches.map(b => b.id));
+        const pending = readDeleted();
+        for (const id of state.batchOrder) {
+          if (!retained.has(id) && state.batches[id]?.workspace_ids.includes(workspaceId))
+            pending.add(userId + ':' + id);
+        }
+        localStorage.setItem(DELETED_COURSES_KEY, JSON.stringify([...pending]));
+      }
       set((s) => {
         const nextBatches: Record<string, Batch> = {};
         const nextOrder: string[] = [];
@@ -2725,42 +2824,44 @@ export const useBatchStore = create<BatchState>((set, get) => {
       persistSnapshot();
 
       if (canSyncRemote() && state.ownerUserId) {
-        await syncRemoteOp(`import-batches:${workspaceId}`, 'Import courses', async () => {
-          if (mode === 'replace' && removedBatchIds.length > 0) {
-            const del = await supabase.from('batches').delete().in('id', removedBatchIds);
-            if (del.error) return { error: del.error };
-          }
+        const retained = new Set(createdBatches.map(b => b.id));
+        for (const id of removedBatchIds) if (!retained.has(id)) void queueDelete(userId, id);
+        await syncRemoteOp(`import-batches:${workspaceId}:${createdBatches[0].id}`, 'Import courses', async () => {
           for (const b of createdBatches) {
-            if (!get().batches[b.id] || get().ownerUserId !== state.ownerUserId) continue;
-            if (!state.batches[b.id]) {
-              const bRes = await supabase.from('batches').insert({
-                id: b.id,
-                user_id: state.ownerUserId as string,
-                workspace_ids: b.workspace_ids,
-                playlist_id: b.playlist_id,
-                title: b.title,
-                channel_title: b.channel_title,
-                thumbnail_url: b.thumbnail_url,
-              });
-              if (bRes.error) return { error: bRes.error };
-            }
-            const vids = createdVideosMap[b.id] ?? [];
-            if (vids.length > 0) {
-              const rows = vids.map((v) => ({
-                id: v.id,
-                user_id: state.ownerUserId as string,
-                batch_id: b.id,
-                source_type: v.source_type,
-                youtube_id: v.youtube_id,
-                title: v.title,
-                position: v.position,
-                duration_sec: v.duration_sec,
-              }));
-              for (let i = 0; i < rows.length; i += 200) {
-                const vRes = await supabase.from('batch_videos').insert(rows.slice(i, i + 200));
-                if (vRes.error) return { error: vRes.error };
+            const result = await serialize(b.id, async () => {
+              if (!get().batches[b.id] || get().ownerUserId !== state.ownerUserId || deletedCourses.has(userId + ':' + b.id)) return { error: null };
+              if (!state.batches[b.id]) {
+                const bRes = await supabase.from('batches').upsert({
+                  id: b.id,
+                  user_id: state.ownerUserId as string,
+                  workspace_ids: b.workspace_ids,
+                  playlist_id: b.playlist_id,
+                  title: b.title,
+                  channel_title: b.channel_title,
+                  thumbnail_url: b.thumbnail_url,
+                }, { onConflict: 'id', ignoreDuplicates: true });
+                if (bRes.error) return { error: bRes.error };
               }
-            }
+              const vids = createdVideosMap[b.id] ?? [];
+              if (vids.length > 0) {
+                const rows = vids.map((v) => ({
+                  id: v.id,
+                  user_id: state.ownerUserId as string,
+                  batch_id: b.id,
+                  source_type: v.source_type,
+                  youtube_id: v.youtube_id,
+                  title: v.title,
+                  position: v.position,
+                  duration_sec: v.duration_sec,
+                }));
+                for (let i = 0; i < rows.length; i += 200) {
+                  const vRes = await supabase.from('batch_videos').upsert(rows.slice(i, i + 200), { onConflict: 'id', ignoreDuplicates: true });
+                  if (vRes.error) return { error: vRes.error };
+                }
+              }
+              return { error: null };
+            });
+            if (result.error) return result;
           }
           return { error: null };
         });
@@ -3599,3 +3700,10 @@ export const useBatchStore = create<BatchState>((set, get) => {
     },
   };
 });
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    const state = useBatchStore.getState();
+    if (state.pendingSyncCount || state.syncState === 'offline') void state.retryPendingSync();
+  });
+}

@@ -4,6 +4,8 @@ import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import type { ActionFeedStep } from '@/lib/lumi/actionRegistry';
 import {
   isBrowserSpeechRecognitionAvailable,
+  createSpeechGate,
+  createVoiceRecorder,
   transcribeWithSarvam,
 } from '@/lib/lumi/voiceEngine';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
@@ -36,27 +38,10 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
-function pickUniversalRecorderMime(): string {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
-    return '';
-  }
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/mp4;codecs=mp4a.40.2',
-    'audio/mp4',
-    'audio/ogg;codecs=opus',
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) return mime;
-  }
-  return '';
-}
-
 function isLikelySelfEcho(heard: string, activeCaption: string): boolean {
-  const normHeard = heard.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  const normHeard = heard.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, '').trim();
   if (normHeard.length < 3) return true;
-  const normCaption = activeCaption.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  const normCaption = activeCaption.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, '').trim();
   if (!normCaption) return false;
   if (normCaption.includes(normHeard)) return true;
   const heardWords = normHeard.split(/\s+/).filter(Boolean);
@@ -103,6 +88,8 @@ export function LumiVoiceCallView(props: {
   const srRestartTimerRef = useRef(0);
   const srTranscriptRef = useRef('');
   const fallbackCleanupRef = useRef<(() => void) | null>(null);
+  const gestureContext = useRef<AudioContext | null>(null);
+  const levelRef = useRef<HTMLDivElement>(null);
   const disposedRef = useRef(false);
 
   const rawPause = Math.min(Math.max(p.pause || 700, 600), 1200);
@@ -135,6 +122,7 @@ export function LumiVoiceCallView(props: {
   const releaseAllMicHardware = useCallback(() => {
     window.clearTimeout(srSilenceTimerRef.current);
     window.clearTimeout(srRestartTimerRef.current);
+    if (levelRef.current) levelRef.current.style.transform = 'scaleX(0)';
     setMicActive(false);
     setHearingSpeech(false);
     setTranscribing(false);
@@ -169,6 +157,7 @@ export function LumiVoiceCallView(props: {
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       if (!isSupabaseConfigured || !supabase) {
         if (!cancelled) {
@@ -179,6 +168,7 @@ export function LumiVoiceCallView(props: {
       }
       try {
         const { data, error: fnErr } = await supabase.functions.invoke('livekit-token', {
+          signal: controller.signal, timeout: 10_000,
           body: { room: 'locus-lumi' },
         });
         if (cancelled) return;
@@ -199,8 +189,9 @@ export function LumiVoiceCallView(props: {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [activeEngine, p]);
+  }, [activeEngine, p.setVoiceSttEngine]);
 
   // Universal All-Browser Voice STT:
   // Tier 1: Native SpeechRecognition / webkitSpeechRecognition (Chrome/Edge/Safari)
@@ -222,7 +213,8 @@ export function LumiVoiceCallView(props: {
         !navigator.mediaDevices?.getUserMedia ||
         typeof MediaRecorder === 'undefined'
       ) {
-        setError('Microphone recording is unavailable in this browser.');
+        setError('Microphone unavailable. Use HTTPS and check browser permissions.');
+        setNeedsTapToStart(true);
         return;
       }
 
@@ -232,14 +224,17 @@ export function LumiVoiceCallView(props: {
       let recorder: MediaRecorder | null = null;
       let rafId = 0;
       let maxClipTimer = 0;
+      let resumeTimer = 0;
       const abortCtrl = new AbortController();
-      let chunks: BlobPart[] = [];
-      let speechStartedAt = 0;
-      let lastVoiceAt = 0;
+      let chunks: Blob[] = [];
+      let gate = createSpeechGate();
+      let heard = false;
 
       const cleanupFallback = () => {
+        if (stopped) return;
         stopped = true;
         window.clearTimeout(maxClipTimer);
+        window.clearTimeout(resumeTimer);
         cancelAnimationFrame(rafId);
         abortCtrl.abort();
         if (recorder && recorder.state !== 'inactive') {
@@ -252,10 +247,18 @@ export function LumiVoiceCallView(props: {
           }
         }
         stream?.getTracks().forEach((t) => t.stop());
-        void audioCtx?.close();
+        void audioCtx?.close().catch(() => {});
       };
 
       fallbackCleanupRef.current = cleanupFallback;
+      const retry = (message: string) => {
+        if (stopped || cancelled) return;
+        cleanupFallback();
+        setError(message);
+        setNeedsTapToStart(true);
+      };
+      audioCtx = gestureContext.current;
+      gestureContext.current = null;
 
       const langKey: 'en' | 'hi' | 'kn' =
         p.voiceLanguage === 'hi' || p.voiceLanguage === 'kn' ? p.voiceLanguage : 'en';
@@ -270,21 +273,32 @@ export function LumiVoiceCallView(props: {
             return;
           }
           stream = mediaStream;
-          audioCtx = new AudioContext();
+          audioCtx ??= new AudioContext();
+          if (audioCtx.state !== 'running') {
+            void audioCtx.resume().catch(() => {});
+            resumeTimer = window.setTimeout(() => {
+              if (audioCtx?.state !== 'running') retry('Tap Start Listening to enable microphone audio.');
+            }, 800);
+          }
+          mediaStream.getAudioTracks().forEach(track => {
+            track.onended = () => retry('Microphone disconnected. Reconnect it and retry.');
+          });
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 1024;
           audioCtx.createMediaStreamSource(mediaStream).connect(analyser);
           const samples = new Float32Array(analyser.fftSize);
-          const mimeType = pickUniversalRecorderMime();
           setMicActive(true);
 
           const beginUtteranceCapture = () => {
             if (stopped || cancelled || disposedRef.current || !stream) return;
             chunks = [];
-            speechStartedAt = 0;
-            lastVoiceAt = 0;
-            const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+            gate = createSpeechGate();
+            heard = false;
+            let rec: MediaRecorder;
+            try { rec = createVoiceRecorder(stream); }
+            catch { retry('Audio encoder unavailable. Try another browser.'); return; }
             recorder = rec;
+            rec.onerror = () => retry('Recording failed. Check your microphone and retry.');
 
             rec.ondataavailable = (ev) => {
               if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -292,12 +306,13 @@ export function LumiVoiceCallView(props: {
 
             rec.onstop = () => {
               window.clearTimeout(maxClipTimer);
-              setHearingSpeech(false);
               if (stopped || cancelled || disposedRef.current) return;
+              setHearingSpeech(false);
+              if (levelRef.current) levelRef.current.style.transform = 'scaleX(0)';
               const blob = new Blob(chunks, {
-                type: mimeType || rec.mimeType || 'audio/webm',
+                type: chunks[0]?.type || rec.mimeType || 'audio/webm',
               });
-              if (blob.size < 1200 || speechStartedAt === 0) {
+              if (blob.size < 512 || !heard) {
                 if (shouldListenRef.current) beginUtteranceCapture();
                 return;
               }
@@ -313,24 +328,25 @@ export function LumiVoiceCallView(props: {
                     if (shouldListenRef.current) beginUtteranceCapture();
                     return;
                   }
+                  if (latest.current.state === 'speaking') latest.current.interrupt();
                   setPartial(res.transcript);
                   latest.current.send(res.transcript);
                 } else {
-                  if (res.error) setError(res.error);
-                  if (shouldListenRef.current) {
-                    window.setTimeout(() => beginUtteranceCapture(), 400);
-                  }
+                  if (res.error) retry(res.error);
+                  else if (shouldListenRef.current) beginUtteranceCapture();
                 }
               });
             };
 
-            rec.start(250);
+            try { rec.start(250); }
+            catch { retry('Cannot record audio. Check microphone settings and retry.'); return; }
             maxClipTimer = window.setTimeout(() => {
               if (rec.state === 'recording') rec.stop();
             }, 14_000);
           };
 
           beginUtteranceCapture();
+          if (stopped) return;
 
           const monitorRms = () => {
             if (stopped || cancelled || disposedRef.current) return;
@@ -342,22 +358,14 @@ export function LumiVoiceCallView(props: {
             }
             const rms = Math.sqrt(sumSq / samples.length);
             const now = performance.now();
-            if (rms > 0.022) {
-              if (speechStartedAt === 0) {
-                speechStartedAt = now;
+            if (recorder?.state === 'recording') {
+              if (levelRef.current) levelRef.current.style.transform = `scaleX(${Math.min(1, rms * 8)})`;
+              const result = gate(rms, now, pauseMsRef.current);
+              if (result.speech && !heard) {
+                heard = true;
                 setHearingSpeech(true);
-                if (latest.current.state === 'speaking') {
-                  latest.current.interrupt();
-                }
               }
-              lastVoiceAt = now;
-            } else if (
-              speechStartedAt > 0 &&
-              now - lastVoiceAt >= pauseMsRef.current &&
-              recorder &&
-              recorder.state === 'recording'
-            ) {
-              recorder.stop();
+              if (result.ended) recorder.stop();
             }
             rafId = requestAnimationFrame(monitorRms);
           };
@@ -370,7 +378,7 @@ export function LumiVoiceCallView(props: {
             setError('Microphone permission denied. Allow mic access in your browser.');
             setNeedsTapToStart(true);
           } else {
-            setError('Could not access microphone.');
+            retry(name === 'NotFoundError' ? 'No microphone found. Connect one and retry.' : 'Cannot use microphone. Close other recording apps and retry.');
           }
           setMicActive(false);
         });
@@ -389,7 +397,9 @@ export function LumiVoiceCallView(props: {
       if (cancelled || disposedRef.current || permissionDenied || !shouldListenRef.current) {
         return;
       }
-      const sr = new Ctor();
+      let sr: InstanceType<SpeechRecognitionCtor>;
+      try { sr = new Ctor(); }
+      catch { setForceUniversalStt(true); return; }
       sr.lang = p.voiceLanguage === 'hi' ? 'hi-IN' : p.voiceLanguage === 'kn' ? 'kn-IN' : 'en-IN';
       sr.interimResults = true;
       sr.continuous = true;
@@ -430,6 +440,7 @@ export function LumiVoiceCallView(props: {
             } catch {
               // ignore
             }
+            sr.onresult = null;
             latest.current.send(finalText);
           }
         }, pauseMsRef.current);
@@ -446,9 +457,10 @@ export function LumiVoiceCallView(props: {
           ev.error === 'language-not-supported'
         ) {
           // Brave / restricted WebViews block Google Web Speech — auto-upgrade to Universal MediaRecorder STT
+          permissionDenied = true;
           setForceUniversalStt(true);
         } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-          setError(`Speech recognition error: ${ev.error}`);
+          setForceUniversalStt(true);
         }
       };
 
@@ -456,6 +468,13 @@ export function LumiVoiceCallView(props: {
         setHearingSpeech(false);
         if (recognitionRef.current === sr) {
           recognitionRef.current = null;
+        }
+        if (!cancelled && !permissionDenied && srTranscriptRef.current.trim()) {
+          window.clearTimeout(srSilenceTimerRef.current);
+          const text = srTranscriptRef.current.trim();
+          srTranscriptRef.current = '';
+          latest.current.send(text);
+          return;
         }
         // Chrome automatically ends SpeechRecognition after ~10s of silence — restart cleanly
         if (!cancelled && !disposedRef.current && !permissionDenied && shouldListenRef.current) {
@@ -472,7 +491,7 @@ export function LumiVoiceCallView(props: {
         sr.start();
       } catch {
         setMicActive(false);
-        setNeedsTapToStart(true);
+        setForceUniversalStt(true);
       }
     };
 
@@ -482,11 +501,12 @@ export function LumiVoiceCallView(props: {
       cancelled = true;
       releaseAllMicHardware();
     };
-  }, [effectivePauseMs, forceUniversalStt, p.voiceLanguage, releaseAllMicHardware, shouldListen]);
+  }, [activeEngine, forceUniversalStt, p.voiceLanguage, releaseAllMicHardware, shouldListen]);
 
   useEffect(() => {
     return () => {
       disposedRef.current = true;
+      void gestureContext.current?.close().catch(() => {});
       releaseAllMicHardware();
     };
   }, [releaseAllMicHardware]);
@@ -521,9 +541,18 @@ export function LumiVoiceCallView(props: {
                   : 'Tap orb to listen';
 
   const handleOrbTap = () => {
-    if (props.state === 'speaking') {
+    if (props.state === 'speaking' && !needsTapToStart) {
       props.interrupt();
     } else if (needsTapToStart) {
+      if (usingUniversalFallback && navigator.mediaDevices && typeof MediaRecorder !== 'undefined') {
+        try {
+          void gestureContext.current?.close().catch(() => {});
+          const ctx = new AudioContext();
+          gestureContext.current = ctx;
+          void ctx.resume().catch(() => {});
+        } catch { setError('Audio unavailable. Check browser permissions.'); return; }
+      }
+      setMuted(false);
       setNeedsTapToStart(false);
       setError('');
       props.listen();
@@ -554,6 +583,7 @@ export function LumiVoiceCallView(props: {
           <LumiAvatarStage size="lg" eventOverride={eventOverride} />
         </button>
         <p
+          role="status"
           data-testid="lumi-voice-status"
           className={cn(
             'mt-1 text-xs font-semibold',
@@ -562,6 +592,11 @@ export function LumiVoiceCallView(props: {
         >
           {statusText}
         </p>
+        {usingUniversalFallback && micActive && (
+          <div aria-hidden="true" className="mt-2 h-1 w-28 overflow-hidden rounded-full bg-[var(--bg-pill-track)]">
+            <div ref={levelRef} className="h-full origin-left rounded-full bg-[var(--accent-primary)]" />
+          </div>
+        )}
         {livekitNotice && (
           <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">{livekitNotice}</p>
         )}
@@ -570,11 +605,7 @@ export function LumiVoiceCallView(props: {
       {needsTapToStart && (
         <button
           type="button"
-          onClick={() => {
-            setNeedsTapToStart(false);
-            setError('');
-            props.listen();
-          }}
+          onClick={handleOrbTap}
           className="rounded-full bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-semibold text-white shadow-md hover:opacity-90"
         >
           Start Listening
@@ -681,13 +712,13 @@ export function LumiVoiceCallView(props: {
       )}
 
       {/* Clean Minimal Call Dock — uniform height, zero clutter */}
-      <div className="flex w-full items-center justify-center gap-2 pt-1">
+      <div className="flex w-full flex-wrap items-center justify-center gap-2 pt-1">
         <button
           type="button"
           onClick={() => setMuted((m) => !m)}
           aria-pressed={muted}
           className={cn(
-            'inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition active:scale-95',
+            'inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition active:scale-95',
             muted
               ? 'border-rose-500/40 bg-rose-500/15 text-rose-500'
               : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-primary)]',
@@ -703,7 +734,7 @@ export function LumiVoiceCallView(props: {
           aria-pressed={captions}
           aria-label={captions ? 'Hide captions' : 'Show captions'}
           className={cn(
-            'inline-flex h-9 items-center gap-1 rounded-full border px-3 text-xs font-medium transition active:scale-95',
+            'inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-xs font-medium transition active:scale-95',
             captions
               ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]',
@@ -719,7 +750,7 @@ export function LumiVoiceCallView(props: {
           aria-pressed={showAudioSettings}
           aria-label="Voice settings"
           className={cn(
-            'inline-flex h-9 w-9 items-center justify-center rounded-full border transition active:scale-95',
+            'inline-flex h-10 w-10 items-center justify-center rounded-full border transition active:scale-95',
             showAudioSettings
               ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
               : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)]',
@@ -730,8 +761,8 @@ export function LumiVoiceCallView(props: {
 
         <button
           type="button"
-          onClick={props.end}
-          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-500 active:scale-95"
+          onClick={() => { releaseAllMicHardware(); props.end(); }}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-rose-600 px-3.5 text-xs font-semibold text-white transition hover:bg-rose-500 active:scale-95"
         >
           <PhoneOff size={14} />
           End

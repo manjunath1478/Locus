@@ -106,36 +106,28 @@ export async function deleteRemoteCourse(
   batchId: string,
   owner: string,
 ) {
-  const { data, error } = await client
+  const signal = AbortSignal.timeout(15_000);
+  const { data, error, status } = await client
     .from('batches')
     .delete()
     .eq('id', batchId)
     .eq('user_id', owner)
-    .select('id');
+    .select('id').abortSignal(signal);
 
   const deletedRows = Array.isArray(data) ? data : data ? [data] : [];
   if (!error && deletedRows.some((row) => row?.id === batchId)) {
     return;
   }
 
-  // If 0 rows matched (e.g., local-only course never synced or already removed remotely),
-  // verify whether the row actually still exists before failing.
-  if (!error || error.code === 'PGRST116') {
-    try {
-      const check = await client
-        .from('batches')
-        .select('id')
-        .eq('id', batchId)
-        .maybeSingle();
-      if (!check.error && !check.data) {
-        return;
-      }
-    } catch {
-      // Fall through to confirmation error below if remote check failed.
-    }
+  // Zero rows is idempotent only after a successful owner-scoped read.
+  if ((!error && !deletedRows.length) || error?.code === 'PGRST116') {
+    const check = await client.from('batches').select('id')
+      .eq('id', batchId).eq('user_id', owner).limit(1).abortSignal(signal);
+    if (!check.error && Array.isArray(check.data) && !check.data.length) return;
   }
-
-  throw Error(
-    'Supabase did not confirm deletion. Your local copy is still available. Check your connection and account, then try again.',
-  );
+  const reason = status === 409 ? 'A database conflict blocked deletion.'
+    : status === 403 || status === 401 || error?.code === '42501' ? 'Check account permissions.'
+    : status === 406 ? 'The server could not verify the course.'
+    : 'Check your connection and account.';
+  throw Error('Supabase did not confirm deletion. ' + reason + ' Retry sync.');
 }

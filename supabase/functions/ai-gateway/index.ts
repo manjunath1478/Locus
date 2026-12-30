@@ -75,11 +75,18 @@ Deno.serve(async (request) => {
     return json({ error: 'Invalid JSON request body.' }, 400);
   }
 
+  if (!body || typeof body !== 'object') return json({ error: 'Invalid request.' }, 400);
   if (body.action && body.action !== 'chat') return json({ error: 'Unsupported action.' }, 400);
   if (!Array.isArray(body.messages) || body.messages.length === 0) {
     return json({ error: 'At least one message is required.' }, 400);
   }
 
+  if (body.messages.some(m => !m || !['user', 'system', 'assistant'].includes(m.role) ||
+    (typeof m.content !== 'string' && (!Array.isArray(m.content) || m.content.some(part =>
+      !part || (part.type === 'text' ? typeof part.text !== 'string' :
+        part.type !== 'image_url' || typeof part.image_url?.url !== 'string')))))) {
+    return json({ error: 'Invalid message.' }, 400);
+  }
   const nvidiaApiKey = Deno.env.get('NVIDIA_API_KEY')?.trim();
   if (!nvidiaApiKey) {
     return json(
@@ -118,8 +125,10 @@ Deno.serve(async (request) => {
 
   const endpoint = 'https://integrate.api.nvidia.com/v1/chat/completions';
   const isThinkingModel = (id: string) => /nemotron|deepseek-r1|qwen3|qwq/i.test(id);
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(route.deep ? 110_000 : 65_000)]);
   const makeCall = (msgs: Message[], disableThinking = !route.deep) => (modelId: string) =>
     fetch(endpoint, {
+      signal,
       method: 'POST',
       headers: { Authorization: `Bearer ${nvidiaApiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -133,14 +142,14 @@ Deno.serve(async (request) => {
     });
 
   try {
-    let { upstream, usedModel } = await requestLane(route.models, makeCall(messages));
+    let { upstream, usedModel } = await requestLane(route.models, makeCall(messages), signal);
 
     // If a vision-bearing request fails (including 4xx/5xx NIM content-safety screening outages),
     // seamlessly retry text-only so PDF AI Tutor & Study tools still answer using extracted text context.
     if (!upstream.ok && hasVision) {
-      await upstream.body?.cancel();
+      await upstream.body?.cancel().catch(() => {});
       const textRoute = lane({ ...body, hasVision: false }, (key) => Deno.env.get(key));
-      const retry = await requestLane(textRoute.models, makeCall(stripImageParts(messages), !textRoute.deep));
+      const retry = await requestLane(textRoute.models, makeCall(stripImageParts(messages), !textRoute.deep), signal);
       upstream = retry.upstream;
       usedModel = retry.usedModel;
     }
@@ -160,8 +169,25 @@ Deno.serve(async (request) => {
         upstream.status,
       );
     }
+    if (payload.stream && !upstream.body) return json({ error: 'Empty AI stream.' }, 502);
     if (payload.stream && upstream.body) {
-      return new Response(upstream.body, {
+      // Once bytes have been forwarded never replay the request.
+      const reader = upstream.body.getReader();
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const next = await reader.read();
+            if (next.done) controller.close();
+            else controller.enqueue(next.value);
+          } catch {
+            const error = signal.aborted ? 'AI request timed out.' : 'AI stream interrupted.';
+            controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ error }) + '\n\n'));
+            controller.close();
+          }
+        },
+        cancel: reason => reader.cancel(reason),
+      });
+      return new Response(stream, {
         status: upstream.status,
         headers: {
           ...cors,
@@ -178,13 +204,27 @@ Deno.serve(async (request) => {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: { total_tokens?: number };
     };
+    let content = data.choices?.[0]?.message?.content;
+    if (route.deep && (typeof content !== 'string' || !content.trim())) {
+      const fast = lane({ mode: 'fast' }, key => Deno.env.get(key));
+      const recovery = await requestLane(fast.models.slice(0, 1), makeCall([
+        { role: 'system', content: 'Answer the original request directly. Preserve the requested format.' },
+        ...stripImageParts(messages),
+      ], true), signal);
+      usedModel = recovery.usedModel;
+      if (recovery.upstream.ok) {
+        content = (await recovery.upstream.json()).choices?.[0]?.message?.content;
+      } else await recovery.upstream.body?.cancel();
+    }
+    if (typeof content !== 'string' || !content.trim()) return json({ error: 'Empty AI response. Try again.' }, 502);
     return json({
-      content: data.choices?.[0]?.message?.content ?? '',
+      content,
       modelUsed: usedModel,
       provider: 'nvidia',
       tokensUsed: data.usage?.total_tokens,
     });
   } catch {
+    if (signal.aborted) return json({ error: 'AI request cancelled or timed out.' }, 504);
     return json({ error: 'Could not reach AI provider.' }, 502);
   }
 });

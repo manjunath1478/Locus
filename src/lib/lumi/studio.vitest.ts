@@ -62,9 +62,11 @@ it.each(['fast', 'deep', 'standard'])('routes %s with fallback', async (mode) =>
   const route = lane({ mode }, () => undefined);
   expect(route.tokens).toBe(mode === 'deep' ? 16384 : 8192);
   expect(Boolean(route.fast)).toBe(mode === 'fast');
-  expect(route.models[0]).toContain(
-    mode === 'fast' ? 'lightning' : mode === 'deep' ? 'ultra' : 'super',
-  );
+  expect(route.models[0]).toBe({
+    fast: 'meta/llama-3.1-8b-instruct',
+    deep: 'deepseek-ai/deepseek-r1-distill-llama-70b',
+    standard: 'meta/llama-3.3-70b-instruct',
+  }[mode]);
   const { usedModel } = await requestLane(
     route.models,
     async (id) => new Response('', { status: id === route.models[0] ? 410 : 200 }),

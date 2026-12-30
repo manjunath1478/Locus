@@ -264,3 +264,43 @@ input[type='range']:focus-visible {
     filter: drop-shadow(0 0 10px #51ccb3);
   }
 }
+
+/* The cinema scene owns its base image. Keep independent user wallpapers intact. */
+#root:has([data-testid='cinema-theme-backdrop']) [data-layout] {
+  background-color: transparent;
+}
+html[data-cinema-wallpaper='true'] [data-layout] > [aria-hidden='true'].fixed:has(> [style*='--wallpaper-url']) {
+  display: none;
+}
+
+@keyframes locus-face-enter {
+  from { opacity: 0; transform: translate3d(0, 5px, 0) scale(.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .focus-face-enter { animation: locus-face-enter 180ms ease-out; }
+}
+
+:is([data-testid='home-editorial-hero'], [data-testid='focus-mantra-strip'],
+    [data-testid='lumi-voice-call-view'], [data-testid='settings-section-appearance'])
+  :is(button, a, input):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+html[data-battery-saver='true'] *,
+html[data-battery-saver='true'] *::before,
+html[data-battery-saver='true'] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-battery-saver='true'] :is([class*='glow'], [class*='shadow-'], [data-glow='true']) {
+  box-shadow: none !important;
+}
+html:is([data-battery-saver='true'], [data-motion='minimal']) *,
+html:is([data-battery-saver='true'], [data-motion='minimal']) *::before,
+html:is([data-battery-saver='true'], [data-motion='minimal']) *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

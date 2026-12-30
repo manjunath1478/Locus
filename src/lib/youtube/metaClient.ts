@@ -12,13 +12,14 @@ export async function fetchYouTubeOembedFallback(
   videoId: string,
   fallbackTitle?: string,
   durationSec = 0,
+  signal?: AbortSignal,
 ): Promise<VideoMeta | null> {
   if (typeof fetch !== 'function') return null;
   try {
     const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
       `https://www.youtube.com/watch?v=${videoId}`,
     )}&format=json`;
-    const res = await fetch(oembedUrl);
+    const res = await fetch(oembedUrl, { signal });
     if (!res.ok) return null;
     const payload = (await res.json().catch(() => null)) as {
       title?: string;
@@ -60,7 +61,7 @@ function getSupabaseEdgeConfig() {
   };
 }
 
-async function callYoutubeMetaEdge(body: Record<string, string>): Promise<ResponseData> {
+async function callYoutubeMetaEdge(body: Record<string, string>, signal?: AbortSignal): Promise<ResponseData> {
   const { url, anonKey, configured } = getSupabaseEdgeConfig();
   if (configured) {
     let accessToken: string | null = null;
@@ -78,7 +79,7 @@ async function callYoutubeMetaEdge(body: Record<string, string>): Promise<Respon
     let response: Response;
     try {
       response = await fetch(`${url}/functions/v1/youtube-meta`, {
-        method: 'POST',
+        method: 'POST', signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
@@ -110,7 +111,7 @@ async function callYoutubeMetaEdge(body: Record<string, string>): Promise<Respon
   let devResp: Response;
   try {
     devResp = await fetch('/api/dev-youtube-meta', {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
@@ -122,8 +123,8 @@ async function callYoutubeMetaEdge(body: Record<string, string>): Promise<Respon
   return parsed;
 }
 
-async function request(body: Record<string, string>) {
-  const data = await callYoutubeMetaEdge(body);
+async function request(body: Record<string, string>, signal?: AbortSignal) {
+  const data = await callYoutubeMetaEdge(body, signal);
   if (!data?.ok) {
     if (data?.reason === 'YOUTUBE_API_KEY_MISSING') {
       throw new Error('Metadata fallback active');
@@ -139,14 +140,14 @@ async function request(body: Record<string, string>) {
   return data;
 }
 
-export async function fetchPlaylist(playlistId: string) {
-  const data = await request({ action: 'playlist-diff', playlistId });
+export async function fetchPlaylist(playlistId: string, signal?: AbortSignal) {
+  const data = await request({ action: 'playlist-diff', playlistId }, signal);
   if (!data.videos) throw new Error('Playlist unavailable.');
   return data.videos;
 }
 
 const pending = new Map<string, Promise<VideoMeta>>();
-async function readVideo(videoId: string) {
+async function readVideo(videoId: string, signal?: AbortSignal) {
   const path = 'youtube-meta/v1/' + videoId;
   const cached = await getCachedBlob(path).catch(() => undefined);
   if (cached) {
@@ -158,13 +159,13 @@ async function readVideo(videoId: string) {
   }
   let data: ResponseData;
   try {
-    data = await request({ action: 'video-meta', videoId });
+    data = await request({ action: 'video-meta', videoId }, signal);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg === 'Video metadata unavailable.' || msg === 'Invalid YouTube metadata request.') {
       throw err;
     }
-    const oembedMeta = await fetchYouTubeOembedFallback(videoId);
+    const oembedMeta = await fetchYouTubeOembedFallback(videoId, undefined, 0, signal);
     if (oembedMeta) {
       await cacheBlob(
         path,
@@ -181,7 +182,8 @@ async function readVideo(videoId: string) {
   return data as VideoMeta;
 }
 
-export function fetchVideoMeta(videoId: string) {
+export function fetchVideoMeta(videoId: string, signal?: AbortSignal) {
+  if (signal) return readVideo(videoId, signal);
   const inflight = pending.get(videoId);
   if (inflight) return inflight;
   const promise = readVideo(videoId).finally(() => pending.delete(videoId));

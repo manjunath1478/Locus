@@ -176,13 +176,14 @@ export const Html5Engine = memo(function Html5Engine({
       }
     };
 
+    const mountedMedia = videoRef.current;
     const persistCurrentTime = (silent = false) => {
-      const el = getEl();
+      const el = getEl() ?? mountedMedia;
       if (!el) return;
       const cur = el.currentTime || 0;
       const dur = Number.isFinite(el.duration) ? el.duration : 0;
       reportDurationIfValid(dur);
-      if (cur > 0 && Math.abs(cur - lastSavedSecRef.current) >= 1) {
+      if (cur >= 1 && Math.floor(cur) !== Math.floor(lastSavedSecRef.current)) {
         lastSavedSecRef.current = cur;
         const done = shouldAutoCompleteWithWatchTime({
           currentSec: cur,

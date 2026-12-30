@@ -2145,7 +2145,7 @@ function LocusPlayerStage({
             </div>
           ) : video.source_type === 'youtube' && video.youtube_id ? (
             hasStarted || isNativeYouTube ? (
-              <YouTubeEngine
+              <YouTubeEngine key={video.id}
                 youtubeId={video.youtube_id}
                 initialWatchedSec={video.watched_seconds ?? 0}
                 onDurationDiscovered={onDurationDiscovered}
@@ -2153,7 +2153,7 @@ function LocusPlayerStage({
               />
             ) : null
           ) : resolvedHtml5Url ? (
-            <Html5Engine
+            <Html5Engine key={video.id}
               src={resolvedHtml5Url}
               initialWatchedSec={video.watched_seconds ?? 0}
               onDurationDiscovered={onDurationDiscovered}

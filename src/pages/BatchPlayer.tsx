@@ -826,7 +826,7 @@ export default function BatchPlayerPage({
       completed?: boolean,
       options?: { silent?: boolean; watchedSeconds?: number; durationSec?: number },
     ) => {
-      const currentVideoId = activeVideoRef.current?.id;
+      const currentVideoId = activeVideo?.id;
       if (!currentVideoId) return;
       const relative =
         segment?.id === currentVideoId
@@ -834,19 +834,19 @@ export default function BatchPlayerPage({
           : sec;
       void updateVideoProgress(batchId, currentVideoId, relative, completed, options);
     },
-    [batchId, updateVideoProgress,segment],
+    [activeVideo?.id, batchId, updateVideoProgress, segment],
   );
 
   const handleDurationDiscovered = useCallback(
     (durationSec: number) => {
-      const currentVideoId = activeVideoRef.current?.id;
+      const currentVideoId = activeVideo?.id;
       if (!currentVideoId || durationSec <= 0) return;
       // YouTube reports the full source length for every chapter in a one-shot.
       if (segment?.id===currentVideoId && segment.youtubeId &&
           (segment.start>0 || videos.some(v=>v.id!==currentVideoId && v.youtube_id===segment.youtubeId))) return;
       void updateVideoDuration(batchId, currentVideoId, durationSec);
     },
-    [batchId, updateVideoDuration,segment,videos],
+    [activeVideo?.id, batchId, updateVideoDuration, segment, videos],
   );
 
   useEffect(()=>{

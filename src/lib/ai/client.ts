@@ -258,6 +258,7 @@ async function requestEndpoint(
           if (devResp.status === 503) return devResp;
           throw new AiGatewayError(await parseErrorMessage(devResp), devResp.status);
         }
+        await devResp.body?.cancel().catch(() => {});
         // Fall through to deployed Supabase Edge Function if local proxy lacks key
       } catch (err) {
         if (err instanceof AiGatewayError || options.signal?.aborted) throw err;
@@ -294,6 +295,7 @@ async function requestEndpoint(
     if (response.ok) return response;
 
     if ((response.status === 429 || response.status === 503) && attempt < retryDelaysMs.length) {
+      await response.body?.cancel().catch(() => {});
       const jitter = Math.floor(Math.random() * 240);
       await sleepWithAbort(retryDelaysMs[attempt]! + jitter, options.signal);
       continue;
@@ -319,6 +321,7 @@ export function parseSseDelta(data: string): SseDelta {
   if (data === '[DONE]') return { content: '', reasoning: '', done: true };
   try {
     const parsed = JSON.parse(data) as {
+      error?: string | { message?: string };
       model?: string;
       choices?: Array<{
         delta?: {
@@ -328,6 +331,8 @@ export function parseSseDelta(data: string): SseDelta {
         };
       }>;
     };
+    if (parsed.error) throw new AiGatewayError(
+      typeof parsed.error === 'string' ? parsed.error : parsed.error.message || 'AI stream interrupted.', 502);
     const delta = parsed.choices?.[0]?.delta;
     // Extract reasoning: prefer reasoning_content, fall back to reasoning only if reasoning_content is empty/whitespace
     const reasoningContent = extractPartText(delta?.reasoning_content);
@@ -339,7 +344,8 @@ export function parseSseDelta(data: string): SseDelta {
       reasoning: reasoning,
       model: typeof parsed.model === 'string' ? parsed.model : undefined,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof AiGatewayError) throw err;
     return { content: '', reasoning: '' };
   }
 }
@@ -387,7 +393,12 @@ export async function readSseStream(
   let modelUsed = response.headers.get('X-NVIDIA-Model') ?? undefined;
   if (modelUsed) options.onModelUsed?.(modelUsed);
 
+  let finished = false;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  options.signal?.addEventListener('abort', cancel, { once: true });
   const parser = createSseLineParser((delta) => {
+    if (finished) return;
+    if (delta.done) finished = true;
     if (delta.model && !modelUsed) {
       modelUsed = delta.model;
       options.onModelUsed?.(delta.model);
@@ -415,7 +426,8 @@ export async function readSseStream(
       } else if (done) {
         parser.push(decoder.decode(undefined, { stream: false }));
       }
-      if (done) break;
+      if (options.signal?.aborted) throw new AiStreamAbortedError(content, thinking);
+      if (done || finished) break;
     }
     parser.flush();
     return {
@@ -431,7 +443,16 @@ export async function readSseStream(
       throw new AiStreamAbortedError(content, thinking);
     }
     throw error;
+  } finally {
+    options.signal?.removeEventListener('abort', cancel);
+    cancel();
+    reader.releaseLock();
   }
+}
+
+function requestSignal(parent?: AbortSignal) {
+  const deadline = AbortSignal.timeout(120_000);
+  return parent ? AbortSignal.any([parent, deadline]) : deadline;
 }
 
 export async function completeAi(
@@ -450,7 +471,7 @@ export async function completeAi(
 ) {
   const { tier, mode } = resolveAiTierAndMode(options.tier, options.mode);
   const budgeted = applySlidingWindowBudget(messages);
-  const cacheKey = buildAiCacheKey(tier, mode, budgeted, options.temperature);
+  const cacheKey = buildAiCacheKey(tier, mode, budgeted, options.temperature) + ':' + (options.maxTokens ?? 'default');
 
   if (!options.skipCache && !options.voice) {
     const cached = await getCachedAiResponse(cacheKey);
@@ -473,6 +494,7 @@ export async function completeAi(
   const run = (async () => {
     const response = await requestEndpoint(budgeted, {
       ...options,
+      signal: requestSignal(options.signal),
       tier,
       mode,
       stream: false,
@@ -519,15 +541,16 @@ export async function streamAiDetailed(messages: AiMessage[], options: StreamAiO
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('lumi-stream', { detail: 1 }));
   const { tier, mode } = resolveAiTierAndMode(options.tier, options.mode);
   const budgeted = applySlidingWindowBudget(messages);
-  const cacheKey = buildAiCacheKey(tier, mode, budgeted, options.temperature);
+  const cacheKey = buildAiCacheKey(tier, mode, budgeted, options.temperature) + ':' + (options.maxTokens ?? 'default');
+  const signal = requestSignal(options.signal);
   try {
     const response = await requestEndpoint(budgeted, {
-      ...options,
+      ...options, signal,
       tier,
       mode,
       stream: true,
     });
-    const res = await readSseStream(response, options);
+    const res = await readSseStream(response, { ...options, signal });
     const modelUsed = res.modelUsed ?? mode;
     const tokensEst = estimateAiTokens(budgeted, res.content);
     void recordAiUsageTelemetry({
@@ -549,6 +572,7 @@ export async function streamAiDetailed(messages: AiMessage[], options: StreamAiO
     }
     return res;
   } catch (error) {
+    if (signal.aborted && !options.signal?.aborted) throw new AiGatewayError('AI request timed out. Try again.', 504);
     if (error instanceof AiStreamAbortedError) throw error;
     if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
       throw new AiStreamAbortedError('', '');

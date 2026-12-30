@@ -1,3 +1,4 @@
+import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@/router';
 import { usePomodoroStore } from '@/stores/usePomodoroStore';
@@ -106,7 +107,9 @@ export function CinemaThemeBackdrop() {
   const backdropUrl = activeTheme ? customWallpaperUrls[activeTheme.id] ?? null : null;
   const characterUrl = activeTheme ? customCharacterUrls[activeTheme.id] ?? null : null;
 
-  const pageKey = resolveCinemaPageKey(pathname);
+  const pdfOpen = useLibraryStore(s => !!s.activeMaterialId &&
+    s.materialsById[s.activeMaterialId]?.file_type === 'pdf');
+  const pageKey = pathname === '/library' && pdfOpen ? 'pdf' : resolveCinemaPageKey(pathname);
   const isPageEnabled = recipe ? Boolean(recipe.pageVisibility[pageKey]) : false;
   const hasAnyLayer = Boolean(
     backdropUrl || characterUrl || (recipe && recipe.fx !== 'none'),
@@ -134,16 +137,21 @@ export function CinemaThemeBackdrop() {
     let rafId = 0;
     let hasTiltSignal = false;
 
+    const schedule = () => {
+      if (!document.hidden && !rafId) rafId = requestAnimationFrame(tick);
+    };
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
       const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+      schedule();
       targetX = Math.max(-1, Math.min(1, nx));
       targetY = Math.max(-1, Math.min(1, ny));
     };
 
     const onDeviceOrientation = (e: DeviceOrientationEvent) => {
       if (e.gamma == null && e.beta == null) return;
+      schedule();
       hasTiltSignal = true;
       const gx = ((e.gamma ?? 0) / 30);
       const gy = (((e.beta ?? 45) - 45) / 30);
@@ -151,17 +159,16 @@ export function CinemaThemeBackdrop() {
       targetY = Math.max(-1, Math.min(1, gy));
     };
 
-    const onScroll = () => {
+    const onScroll = (event: Event) => {
       if (hasTiltSignal) return;
-      const maxScroll = Math.max(
-        1,
-        document.documentElement.scrollHeight - window.innerHeight,
-      );
-      const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+      const el = event.target instanceof Element ? event.target : document.documentElement;
+      const ratio = Math.min(1, Math.max(0, el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)));
+      schedule();
       targetY = (ratio - 0.5) * 1.4;
     };
 
     const tick = () => {
+      rafId = 0;
       if (!document.hidden) {
         currentX += (targetX - currentX) * 0.08;
         currentY += (targetY - currentY) * 0.08;
@@ -176,20 +183,27 @@ export function CinemaThemeBackdrop() {
           characterLayerRef.current.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
         }
       }
-      rafId = requestAnimationFrame(tick);
+      if (Math.abs(currentX - targetX) + Math.abs(currentY - targetY) > 0.001) schedule();
     };
+    const visibility = () => {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      schedule();
+    };
+    document.addEventListener('visibilitychange', visibility);
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     if (recipe.mobileTiltEnabled && !batterySaverMode && typeof DeviceOrientationEvent !== 'undefined') {
       window.addEventListener('deviceorientation', onDeviceOrientation, { passive: true });
     }
-    rafId = requestAnimationFrame(tick);
+    schedule();
 
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('deviceorientation', onDeviceOrientation);
     };
   }, [shouldRender, recipe, batterySaverMode, motionMode]);
@@ -356,8 +370,14 @@ export function CinemaThemeBackdrop() {
       }
     };
 
-    rafId = requestAnimationFrame(renderFrame);
+    const visibility = () => {
+      cancelAnimationFrame(rafId);
+      if (!document.hidden) rafId = requestAnimationFrame(renderFrame);
+    };
+    document.addEventListener('visibilitychange', visibility);
+    visibility();
     return () => {
+      document.removeEventListener('visibilitychange', visibility);
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
@@ -400,22 +420,23 @@ export function CinemaThemeBackdrop() {
       {/* Layer 2: Optional Transparent Character Cutout PNG (2-Layer Depth Parallax) */}
       {characterUrl ? (
         <div
-          ref={characterLayerRef}
-          className={`absolute will-change-transform ${getMobileAnchorClasses(recipe.characterMobileAnchor)} ${getDesktopAnchorClasses(recipe.characterDesktopAnchor)}`}
+          className={`absolute ${getMobileAnchorClasses(recipe.characterMobileAnchor)} ${getDesktopAnchorClasses(recipe.characterDesktopAnchor)}`}
           style={{
             opacity: recipe.characterOpacity,
           }}
         >
-          <img
-            src={characterUrl}
-            alt=""
-            decoding="async"
-            className="max-h-[38vh] w-auto max-w-[52vw] object-contain drop-shadow-[0_18px_36px_rgba(0,0,0,0.45)] sm:max-h-[62vh] sm:max-w-[36vw]"
-            style={{
-              transform: `scale(${recipe.characterScale})`,
-              transformOrigin: 'bottom right',
-            }}
-          />
+          <div ref={characterLayerRef} className="will-change-transform">
+            <img
+              src={characterUrl}
+              alt=""
+              decoding="async"
+              className="max-h-[38vh] w-auto max-w-[52vw] object-contain drop-shadow-[0_18px_36px_rgba(0,0,0,0.45)] sm:max-h-[62vh] sm:max-w-[36vw]"
+              style={{
+                transform: `scale(${recipe.characterScale})`,
+                transformOrigin: 'bottom right',
+              }}
+            />
+          </div>
         </div>
       ) : null}
 

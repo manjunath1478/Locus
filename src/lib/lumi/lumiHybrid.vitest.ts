@@ -244,15 +244,15 @@ describe('3-Tier Indian Voice Cascade & LaTeX Delimiter Normalizer', () => {
 
   it('routes en/hinglish/kanglish, hi/kn, and explicit AI Studio lanes cleanly', () => {
     expect(lane({ voice: true, voiceLang: 'hinglish' }, () => undefined).models[0]).toBe(
-      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'meta/llama-3.1-8b-instruct',
     );
     const knLane = lane({ voice: true, voiceLang: 'kn' }, () => undefined);
-    expect(knLane.models[0]).toBe('google/gemma-4-31b-it');
-    expect(knLane.models[1]).toBe('nvidia/nemotron-3.5-super-vl-120b-a12b');
+    expect(knLane.models[0]).toBe('google/gemma-2-27b-it');
+    expect(knLane.models[1]).toBe('meta/llama-3.3-70b-instruct');
     expect(lane({ mode: 'deep' }, () => undefined).models[0]).toBe(
-      'nvidia/nemotron-3-ultra-550b-a55b',
+      'deepseek-ai/deepseek-r1-distill-llama-70b',
     );
-    expect(lane({ mode: 'gemma' }, () => undefined).models[0]).toBe('google/gemma-4-31b-it');
+    expect(lane({ mode: 'gemma' }, () => undefined).models[0]).toBe('google/gemma-2-27b-it');
   });
 
   it('normalizes LaTeX delimiters and parenthesized expressions while preserving code blocks', () => {

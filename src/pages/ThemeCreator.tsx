@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   ArrowLeft,
   Check,
@@ -67,6 +67,17 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export function ThemeCreatorPage() {
   const navigate = useNavigate();
+  const { edit: editId } = useSearch({ from: '/themes/create' });
+  const [mobilePreview, setMobilePreview] = useState(false);
+  const [tiltNotice, setTiltNotice] = useState('');
+  const orientation = typeof DeviceOrientationEvent === 'undefined' ? undefined :
+    DeviceOrientationEvent as typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
+  const requestTilt = async () => {
+    try {
+      const result = await orientation?.requestPermission?.();
+      setTiltNotice(result === 'granted' ? 'Tilt enabled' : 'Tilt unavailable. Scroll parallax is active.');
+    } catch { setTiltNotice('Tilt unavailable. Scroll parallax is active.'); }
+  };
   const sfxOn = useThemeStore((s) => s.sfxOn);
   const customThemes = useThemeStore((s) => s.customThemes);
   const customThemesLoaded = useThemeStore((s) => s.customThemesLoaded);
@@ -193,14 +204,13 @@ export function ThemeCreatorPage() {
   // Auto-load ?edit=<themeId> when navigated from Settings
   useEffect(() => {
     if (!customThemesLoaded || typeof window === 'undefined') return;
-    const editId = new URLSearchParams(window.location.search).get('edit');
     if (!editId || editingThemeId === editId) return;
     const match = customThemes.find((t) => t.id === editId);
     if (match) {
       loadThemeIntoEditor(match);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customThemesLoaded, customThemes]);
+  }, [customThemesLoaded, customThemes, editId]);
 
   // Manage preview object URLs cleanly across all 24 slots
   useEffect(() => {
@@ -446,6 +456,7 @@ export function ThemeCreatorPage() {
         extracted.matchedCount > 0 ||
         Boolean(extracted.manifest) ||
         Boolean(extracted.wallpaperBlob) ||
+        Boolean(extracted.transitionImageBlob) ||
         Boolean(extracted.characterBlob) ||
         Boolean(extracted.sceneRecipe);
 
@@ -484,6 +495,7 @@ export function ThemeCreatorPage() {
         if (extracted.wallpaperBlob) {
           setWallpaperBlob(extracted.wallpaperBlob);
         }
+        if (extracted.transitionImageBlob) setTransitionImageBlob(extracted.transitionImageBlob);
         if (extracted.characterBlob) {
           setCharacterBlob(extracted.characterBlob);
         }
@@ -603,8 +615,10 @@ export function ThemeCreatorPage() {
       const record = buildDraftRecord();
       await saveAndActivateCustomTheme(record);
       void navigate({ to: '/settings' });
-    } catch {
-      setFormError('Could not save theme on this device.');
+    } catch (error) {
+      setFormError(error instanceof Error
+        ? 'Could not save theme. ' + error.message
+        : 'Could not save theme. Check available device storage.');
     } finally {
       setIsSaving(false);
     }
@@ -932,7 +946,7 @@ export function ThemeCreatorPage() {
                     accept="image/png,image/jpeg,image/webp"
                     disabled={isProcessingTransitionImg}
                     onChange={(e) => void handleTransitionImageChange(e)}
-                    className="sr-only"
+                    className="sr-only min-w-0 max-w-px"
                   />
                 </label>
 
@@ -1103,7 +1117,7 @@ export function ThemeCreatorPage() {
                     data-testid="cinema-backdrop-input"
                     accept="image/png,image/jpeg,image/webp"
                     onChange={handleWallpaperChange}
-                    className="sr-only"
+                    className="sr-only min-w-0 max-w-px"
                   />
                 </label>
                 {wallpaperBlob ? (
@@ -1132,7 +1146,7 @@ export function ThemeCreatorPage() {
                     data-testid="cinema-character-input"
                     accept="image/png,image/webp"
                     onChange={handleCharacterChange}
-                    className="sr-only"
+                    className="sr-only min-w-0 max-w-px"
                   />
                 </label>
                 {characterBlob ? (
@@ -1214,8 +1228,24 @@ export function ThemeCreatorPage() {
             </div>
 
             {/* Live 2-Layer Mini Stage Preview */}
-            <div className="lg:col-span-7">
+            <div className="min-w-0 lg:col-span-7">
+              <div className="mb-2 flex flex-wrap items-center justify-end gap-2 text-xs">
+                {sceneRecipe.mobileTiltEnabled && orientation?.requestPermission && (
+                  <button type="button" onClick={() => void requestTilt()} className="min-h-10 px-3 text-[var(--accent-primary)]">
+                    Allow tilt
+                  </button>
+                )}
+                <span role="status">{tiltNotice}</span>
+                {['Desktop', 'Mobile'].map((label, i) => (
+                  <button key={label} type="button" aria-pressed={mobilePreview === Boolean(i)}
+                    onClick={() => setMobilePreview(Boolean(i))}
+                    className="min-h-10 rounded-full border border-[var(--border-subtle)] px-4 font-medium aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent-primary)]">
+                    {label}
+                  </button>
+                ))}
+              </div>
               <div
+                style={{ maxWidth: mobilePreview ? 220 : undefined, marginInline: 'auto' }}
                 data-testid="cinema-live-stage-preview"
                 className="relative h-48 w-full overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[#080A12] sm:h-56"
               >
@@ -1245,15 +1275,20 @@ export function ThemeCreatorPage() {
                     src={characterPreviewUrl}
                     alt="Character layer preview"
                     className={cn(
-                      'absolute bottom-0 max-h-[84%] w-auto object-contain drop-shadow-2xl',
+                      'absolute w-auto object-contain drop-shadow-2xl',
+                      mobilePreview ? ({
+                        hidden: 'hidden', 'bottom-right': 'bottom-0 right-2',
+                        'top-right': 'top-0 right-2', 'bottom-center': 'bottom-0 left-1/2 -translate-x-1/2',
+                      })[sceneRecipe.characterMobileAnchor] :
+                      cn('bottom-0',
                       sceneRecipe.characterDesktopAnchor === 'left' ||
                         sceneRecipe.characterDesktopAnchor === 'bottom-left'
                         ? 'left-4'
                         : sceneRecipe.characterDesktopAnchor === 'center'
                           ? 'left-1/2 -translate-x-1/2'
-                          : 'right-4',
+                          : 'right-4'),
                     )}
-                    style={{ opacity: sceneRecipe.characterOpacity }}
+                    style={{ height: `${84 * sceneRecipe.characterScale}%`, opacity: sceneRecipe.characterOpacity }}
                   />
                 ) : null}
                 <div className="relative z-10 flex h-full flex-col justify-between p-4">
@@ -1418,7 +1453,7 @@ export function ThemeCreatorPage() {
                 accept=".locus-theme,.zip,application/zip,application/x-zip-compressed"
                 onChange={(e) => void handleZipUpload(e)}
                 disabled={isProcessingIcons}
-                className="sr-only"
+                className="sr-only min-w-0 max-w-px"
               />
             </label>
 
@@ -1446,7 +1481,7 @@ export function ThemeCreatorPage() {
                 accept="image/png,image/jpeg,image/webp"
                 onChange={(e) => void handleSpriteSheetUpload(e, 'core')}
                 disabled={isProcessingIcons}
-                className="sr-only"
+                className="sr-only min-w-0 max-w-px"
               />
             </label>
 
@@ -1474,7 +1509,7 @@ export function ThemeCreatorPage() {
                 accept="image/png,image/jpeg,image/webp"
                 onChange={(e) => void handleSpriteSheetUpload(e, 'extended')}
                 disabled={isProcessingIcons}
-                className="sr-only"
+                className="sr-only min-w-0 max-w-px"
               />
             </label>
           </div>
@@ -1534,7 +1569,7 @@ export function ThemeCreatorPage() {
                     data-testid={`preview-slot-${slot}`}
                     title="Click to upload or replace this icon"
                     className={cn(
-                      'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-locus-md border p-3.5 text-center transition hover:border-[var(--accent-primary)]',
+                      'relative flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-locus-md border p-2 focus-within:ring-2 focus-within:ring-[var(--accent-primary)] sm:p-3.5 text-center transition hover:border-[var(--accent-primary)]',
                       previewUrl
                         ? 'border-[var(--accent-border)] bg-[var(--bg-elevated)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] opacity-75',
@@ -1557,14 +1592,14 @@ export function ThemeCreatorPage() {
                         />
                       )}
                     </div>
-                    <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    <span className="max-w-full text-[11px] font-medium text-[var(--text-secondary)] [overflow-wrap:anywhere]">
                       {CUSTOM_ICON_LABELS[slot]}
                     </span>
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                       onChange={(e) => handleSingleSlotReplace(slot, e)}
-                      className="sr-only"
+                      className="sr-only min-w-0 max-w-px"
                     />
                   </label>
                 );

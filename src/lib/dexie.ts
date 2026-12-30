@@ -42,6 +42,30 @@ export interface CustomThemeRecord {
   updatedAt: number;
 }
 
+// WebKit's ephemeral IndexedDB can reject Blob values. Preserve the MIME type
+// and bytes together in the same atomic record on those devices.
+interface ThemeImageBytes { bytes: ArrayBuffer; type: string }
+interface PortableTheme extends Omit<CustomThemeRecord, 'icons' | 'wallpaperBlob' | 'characterBlob' | 'transitionImageBlob'> {
+  portable: true;
+  icons: Partial<Record<ThemeIconFileName, ThemeImageBytes>>;
+  wallpaperBlob?: ThemeImageBytes;
+  characterBlob?: ThemeImageBytes;
+  transitionImageBlob?: ThemeImageBytes;
+}
+
+function restoreTheme(record: CustomThemeRecord | PortableTheme): CustomThemeRecord {
+  if (!('portable' in record)) return record;
+  const decode = (image?: ThemeImageBytes) => image ? new Blob([image.bytes], { type: image.type }) : null;
+  const { portable, icons, wallpaperBlob, characterBlob, transitionImageBlob, ...meta } = record;
+  return {
+    ...meta,
+    icons: Object.fromEntries(Object.entries(icons).map(([slot, image]) => [slot, decode(image)])),
+    wallpaperBlob: decode(wallpaperBlob),
+    characterBlob: decode(characterBlob),
+    transitionImageBlob: decode(transitionImageBlob),
+  };
+}
+
 export interface ThemeTransitionOverrideRecord {
   themeId: string;
   imageBlob: Blob;
@@ -252,7 +276,7 @@ class LocusOfflineDatabase extends Dexie {
   lumiCheckIns!: EntityTable<LumiCheckIn, 'id'>;
   topicMastery!: EntityTable<TopicMastery, 'id'>;
   blobs!: EntityTable<CachedBlobRecord, 'storagePath'>;
-  custom_themes!: EntityTable<CustomThemeRecord, 'id'>;
+  custom_themes!: EntityTable<CustomThemeRecord | PortableTheme, 'id'>;
   local_tracks!: EntityTable<LocalAudioTrackBlobRecord, 'id'>;
   music_tracks!: EntityTable<PersistedMusicTrackRecord, 'id'>;
   music_playlists!: EntityTable<MusicPlaylistRecord, 'id'>;
@@ -557,18 +581,53 @@ export async function clearOfflineCache(): Promise<void> {
 export async function saveCustomTheme(
   record: CustomThemeRecord,
 ): Promise<CustomThemeRecord> {
-  await offlineDb.custom_themes.put(record);
+  const validColor = (color: string) => /^#[0-9a-f]{6}$/i.test(color);
+  if (!record.id || !record.name.trim() || !validColor(record.primaryHex) ||
+    !validColor(record.secondaryHex) || !Number.isFinite(record.createdAt)) {
+    throw Error('Invalid theme metadata.');
+  }
+  const assets = [record.wallpaperBlob, record.characterBlob, record.transitionImageBlob, ...Object.values(record.icons)];
+  for (const blob of assets) {
+    if (blob == null) continue;
+    if (!(blob instanceof Blob) || !blob.size || !blob.type.startsWith('image/')) throw Error('Invalid theme image.');
+    if (typeof Image !== 'undefined') {
+      const url = URL.createObjectURL(blob);
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+      } finally { URL.revokeObjectURL(url); }
+    }
+  }
+  try {
+    await offlineDb.custom_themes.put(record);
+  } catch (error) {
+    if (!(error instanceof Error) || !assets.some(Boolean) ||
+        !/blob|clone|UnknownError/i.test(error.name + ' ' + error.message)) throw error;
+    const encode = async (blob?: Blob | null) => blob ? { bytes: await blob.arrayBuffer(), type: blob.type } : undefined;
+    const portable: PortableTheme = {
+      ...record,
+      portable: true,
+      icons: Object.fromEntries(await Promise.all(Object.entries(record.icons).map(async ([slot, blob]) =>
+        [slot, await encode(blob)]))),
+      wallpaperBlob: await encode(record.wallpaperBlob),
+      characterBlob: await encode(record.characterBlob),
+      transitionImageBlob: await encode(record.transitionImageBlob),
+    };
+    await offlineDb.custom_themes.put(portable);
+  }
   return record;
 }
 
 export async function listCustomThemes(): Promise<CustomThemeRecord[]> {
-  return offlineDb.custom_themes.orderBy('createdAt').reverse().toArray();
+  return (await offlineDb.custom_themes.orderBy('createdAt').reverse().toArray()).map(restoreTheme);
 }
 
 export async function getCustomTheme(
   id: string,
 ): Promise<CustomThemeRecord | undefined> {
-  return offlineDb.custom_themes.get(id);
+  const record = await offlineDb.custom_themes.get(id);
+  return record && restoreTheme(record);
 }
 
 export async function deleteCustomTheme(id: string): Promise<void> {

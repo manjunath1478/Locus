@@ -7,7 +7,9 @@ vi.mock('@/lib/dexie', () => ({
   getCachedBlob: async (key: string) => (cache.has(key) ? { blob: cache.get(key) } : undefined),
   cacheBlob: async (key: string, blob: Blob) => cache.set(key, blob),
 }));
-vi.mock('@/lib/supabase', () => ({ supabase: {} }));
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } } }) } },
+}));
 afterEach(() => {
   cache.clear();
   vi.unstubAllGlobals();

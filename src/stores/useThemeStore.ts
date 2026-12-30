@@ -10,7 +10,7 @@ import {
   type CustomThemeRecord,
 } from '@/lib/dexie';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
-import { debouncedStorage } from '@/lib/storage/debouncedStorage';
+import { debouncedStorage, flushDebouncedStorage } from '@/lib/storage/debouncedStorage';
 import {
   getFontById,
   loadFontFamily,
@@ -67,6 +67,7 @@ interface PersistedThemePrefs {
   dailyGoalMins: number;
   motionMode: MotionMode;
   batterySaverMode: boolean;
+  priorPlayerSaver?: boolean;
   wallpaperUrl: string | null;
   wallpaperBlur: number;
   wallpaperDim: number;
@@ -258,6 +259,7 @@ export function applyThemeAttributesToDom(state: {
   primaryHex: string;
   secondaryHex: string;
   batterySaverMode?: boolean;
+  motionMode?: MotionMode;
   wallpaperUrl: string | null;
   wallpaperBlur: number;
   wallpaperDim: number;
@@ -305,6 +307,9 @@ export function applyThemeAttributesToDom(state: {
   root.dataset.mode = normalizedMode;
   root.dataset.finish = glass.inferredFinish;
   root.dataset.theme = effectiveTheme;
+  if (effectiveTheme === 'custom' && state.wallpaperUrl?.startsWith('blob:'))
+    root.dataset.cinemaWallpaper = 'true';
+  else delete root.dataset.cinemaWallpaper;
   root.dataset.fontPairing = fontPairing;
   root.dataset.fontId = fontDef.id;
   root.dataset.fontScope = fontScope;
@@ -358,6 +363,7 @@ export function applyThemeAttributesToDom(state: {
   } else {
     delete root.dataset.customAccent;
   }
+  root.dataset.motion = state.motionMode ?? 'subtle';
   if (state.batterySaverMode) {
     root.dataset.batterySaver = 'true';
   } else {
@@ -623,6 +629,7 @@ interface ThemeState extends PersistedThemePrefs {
 const initialPrefs = loadPersistedPrefs();
 
 export const useThemeStore = create<ThemeState>((set, get) => {
+  let themeRevision = 0;
   // Apply initial tokens synchronously so first paint matches saved preferences
   applyThemeAttributesToDom({
     ...initialPrefs,
@@ -651,6 +658,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       dailyGoalMins: s.dailyGoalMins,
       motionMode: s.motionMode,
       batterySaverMode: s.batterySaverMode,
+      priorPlayerSaver: s.priorPlayerSaver,
       // Never persist temporary blob: URLs to localStorage; Dexie rehydrates them on load
       wallpaperUrl:
         s.wallpaperUrl && s.wallpaperUrl.startsWith('blob:')
@@ -699,11 +707,13 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       }
 
       try {
+        const revision = ++themeRevision;
         const [records, transitionOverrides, dexieFontPrefs] = await Promise.all([
           listCustomThemes(),
           listThemeTransitionOverrides(),
           loadFontPrefsFromDexie(),
         ]);
+        if (themeRevision !== revision) return;
         if (dexieFontPrefs && get().themeUpdatedAt === 0) {
           set({
             fontId: dexieFontPrefs.fontId,
@@ -792,6 +802,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
         await saveDexieCustomTheme(record);
       }
 
+      themeRevision++;
       const prevIcons = get().customIconUrls[record.id];
       const prevWp = get().customWallpaperUrls[record.id];
       const prevChar = get().customCharacterUrls[record.id];
@@ -845,6 +856,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
 
       runIrisTransition(
         () => {
+          if (!get().customThemes.includes(target)) return;
           set({
             themeId: 'custom',
             themeOverride: null,
@@ -873,6 +885,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
         await deleteDexieCustomTheme(id);
       }
 
+      themeRevision++;
       const current = get();
       revokeThemeUrls(
         current.customIconUrls[id],
@@ -1305,6 +1318,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
 
     setMotionMode: (motionMode) => {
       set({ motionMode });
+      applyThemeAttributesToDom(get());
       persistCurrent();
       void syncProfileThemeToSupabase(get().syncedUserId, {
         motion_mode: motionMode,
@@ -1312,12 +1326,15 @@ export const useThemeStore = create<ThemeState>((set, get) => {
     },
 
     setBatterySaverMode: (batterySaverMode) => {
-      set({ batterySaverMode });
+      if (batterySaverMode === get().batterySaverMode) return;
+      const player = usePlayerSettingsStore.getState();
+      const previous = get().priorPlayerSaver;
+      set({ batterySaverMode, priorPlayerSaver: batterySaverMode ? player.dataSaverMode : undefined });
       applyThemeAttributesToDom(get());
       persistCurrent();
-      if (batterySaverMode) {
-        usePlayerSettingsStore.getState().setDataSaverMode(true);
-      }
+      if (batterySaverMode) player.setDataSaverMode(true);
+      else if (previous !== undefined && player.dataSaverMode) player.setDataSaverMode(previous);
+      flushDebouncedStorage();
     },
 
     setWallpaper: (wallpaperUrl, blur, dim) => {

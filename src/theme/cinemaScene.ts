@@ -396,7 +396,8 @@ export function resolveCinemaPageKey(pathname: string): CinemaPageKey {
   const p = pathname.toLowerCase();
   if (p === '/' || p === '') return 'home';
   if (p.startsWith('/focus') || p.startsWith('/standby')) return 'focus';
-  if (p.startsWith('/batches/') && p.length > '/batches/'.length) return 'player';
+  if (/^\/batches\/[^/]+\/?$/.test(p) || p.startsWith('/player')) return 'player';
+  if (p === '/study' || p === '/study-mode') return 'pdf';
   if (p.startsWith('/batches')) return 'batches';
   if (p.startsWith('/pdf')) return 'pdf';
   if (p.startsWith('/code')) return 'code';

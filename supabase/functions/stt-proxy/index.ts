@@ -102,7 +102,7 @@ Deno.serve(async (request: Request) => {
     try {
       const upstream = await fetch('https://api.sarvam.ai/speech-to-text', {
         method: 'POST',
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(9_000)]),
         headers: {
           'api-subscription-key': sarvamKey,
         },
@@ -142,7 +142,7 @@ Deno.serve(async (request: Request) => {
       }
       const upstream = await fetch(`${freeLlm.baseUrl}/audio/transcriptions`, {
         method: 'POST',
-        signal: AbortSignal.timeout(6_000),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]),
         headers: {
           Authorization: `Bearer ${freeLlm.apiKey}`,
         },

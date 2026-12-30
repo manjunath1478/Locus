@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '@/components/ui/SectionErrorBoundary';
 import { Link } from '@tanstack/react-router';
 import { TeachBack } from '@/components/study/FeynmanCheckModal';
 import {
@@ -1538,10 +1539,22 @@ export function NoteEditor({
         }
 
         if (block.type === 'table') {
+          const editing = activeBlockId === block.id;
+          const cellEditor = (value: string, col: number, row = -1) =>
+            editing ? <textarea rows={1} value={value}
+              aria-label={row < 0 ? `Header ${col + 1}` : `Row ${row + 1}, column ${col + 1}`}
+              className="min-h-10 w-full min-w-32 rounded-locus-xs bg-[var(--bg-input)] p-2"
+              onChange={event => {
+                const text = event.currentTarget.value;
+                setBlocks(prev => prev.map(b => b.id !== block.id || b.type !== 'table' ? b :
+                  row < 0 ? { ...b, headers: b.headers.map((v, i) => col === i ? text : v) } :
+                  { ...b, rows: b.rows.map((cells, j) => j !== row ? cells :
+                    cells.map((v, i) => i === col ? text : v)) }));
+              }} /> : <RichInlineText text={value} material={material} />;
           return (
             <div
               key={block.id}
-              className="group/tbl relative overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
+              className="group/tbl relative min-w-0 max-w-full overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
             >
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs sm:text-sm">
@@ -1552,7 +1565,7 @@ export function NoteEditor({
                           key={hIdx}
                           className="px-3 py-2 font-semibold text-[var(--text-primary)] whitespace-nowrap"
                         >
-                          <RichInlineText text={header} material={material} />
+                          {cellEditor(header, hIdx)}
                         </th>
                       ))}
                     </tr>
@@ -1562,7 +1575,7 @@ export function NoteEditor({
                       <tr key={rIdx} className="hover:bg-[var(--bg-pill-track)]/35">
                         {row.map((cell, cIdx) => (
                           <td key={cIdx} className="px-3 py-2 text-[var(--text-secondary)] align-top">
-                            <RichInlineText text={cell} material={material} />
+                            {cellEditor(cell, cIdx, rIdx)}
                           </td>
                         ))}
                       </tr>
@@ -1570,6 +1583,10 @@ export function NoteEditor({
                   </tbody>
                 </table>
               </div>
+              <button type="button" onClick={() => setActiveBlockId(editing ? null : block.id)}
+                className="min-h-10 px-3 text-xs font-medium text-[var(--accent-primary)]">
+                {editing ? 'Done' : 'Edit table'}
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -1581,7 +1598,7 @@ export function NoteEditor({
                   })
                 }
                 aria-label="Remove table"
-                className="absolute top-1.5 right-1.5 rounded p-1 opacity-0 transition group-hover/tbl:opacity-100 text-[var(--text-muted)] hover:bg-[var(--bg-pill-track)] hover:text-rose-500"
+                className="absolute bottom-0 right-0 rounded p-3 text-[var(--text-muted)] hover:bg-[var(--bg-pill-track)] hover:text-rose-500"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1621,7 +1638,9 @@ export function NoteEditor({
                 className="group/vis relative overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2"
               >
                 <Suspense fallback={<div className="p-3 text-xs text-[var(--text-muted)]">Rendering visual…</div>}>
-                  <LazyAIMathMarkdown content={fenced} />
+                  <SectionErrorBoundary key={fenced} compact sectionName="Visual">
+                    <div className="max-w-full overflow-auto"><LazyAIMathMarkdown content={fenced} /></div>
+                  </SectionErrorBoundary>
                 </Suspense>
                 <div className="mt-1 flex justify-end gap-1.5 px-1">
                   <button
@@ -1643,15 +1662,16 @@ export function NoteEditor({
               </div>
             );
           }
-          if (parsedJsonRows && activeBlockId !== block.id) {
+          if (parsedJsonRows && parsedJsonRows.length <= 500 && activeBlockId !== block.id) {
             const cols = Array.from(new Set(parsedJsonRows.flatMap((r) => Object.keys(r))));
+            if (cols.length && cols.length <= 40) {
             return (
               <div
                 key={block.id}
                 className="overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75"
               >
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full border-collapse text-left text-xs [overflow-wrap:anywhere]">
                     <thead>
                       <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/75">
                         {cols.map((col) => (
@@ -1666,7 +1686,7 @@ export function NoteEditor({
                         <tr key={idx} className="hover:bg-[var(--bg-pill-track)]/35">
                           {cols.map((col) => (
                             <td key={col} className="px-3 py-2 text-[var(--text-secondary)]">
-                              {typeof row[col] === 'object' && row[col] !== null ? JSON.stringify(row[col]) : String(row[col] ?? '')}
+                              {typeof row[col] === 'object' && row[col] !== null ? JSON.stringify(row[col]) : String(Object.hasOwn(row, col) ? row[col] ?? '' : '')}
                             </td>
                           ))}
                         </tr>
@@ -1678,18 +1698,19 @@ export function NoteEditor({
                   <button
                     type="button"
                     onClick={() => setActiveBlockId(block.id)}
-                    className="text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="min-h-9 px-2 text-xs font-medium text-[var(--accent-primary)]"
                   >
                     View Raw JSON
                   </button>
                 </div>
               </div>
             );
+            }
           }
           return (
             <div
               key={block.id}
-              className="overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-input)]"
+              className="min-w-0 overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-input)]"
             >
               <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5">
                 <input
@@ -1706,6 +1727,12 @@ export function NoteEditor({
                   placeholder="code"
                   className="w-24 bg-transparent font-mono text-[11px] font-medium text-[var(--text-muted)] focus:outline-none"
                 />
+                {isFocused && (parsedJsonRows || isRichAiVisual) && (
+                  <button type="button" onClick={() => setActiveBlockId(null)}
+                    className="min-h-9 px-2 text-xs font-medium text-[var(--accent-primary)]">
+                    Preview
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>

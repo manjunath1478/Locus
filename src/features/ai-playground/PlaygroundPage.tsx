@@ -244,6 +244,7 @@ export function PlaygroundPage({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
   const initializedPrompt = useRef(false);
 
   const activeThread = threads.find((thread) => thread.id === activeThreadId);
@@ -724,6 +725,7 @@ export function PlaygroundPage({
       setThinkingStartMs(performance.now());
       setInlineNotice('');
       const controller = new AbortController();
+      abortRef.current?.abort();
       abortRef.current = controller;
 
       let firstContentAt: number | null = null;
@@ -882,38 +884,29 @@ export function PlaygroundPage({
 
         let finalContent = result.content;
         let finalModelUsed = result.modelUsed;
-        if (!controller.signal.aborted && !finalContent.trim() && result.thinking.trim()) {
-          // Reasoning model exhausted its token budget without emitting final content.
-          // Run a fast non-reasoning synthesis pass so the user always receives a direct answer.
-          try {
-            const synthHistory: AiMessage[] = [
-              ...history,
-              {
-                role: 'user',
-                content:
-                  'Using your reasoning notes below, output ONLY the clear, direct final answer cleanly formatted in Markdown (no preamble):\n\n' +
-                  result.thinking.slice(-4000),
-              },
-            ];
-            const recovered = await streamAiDetailed(synthHistory, {
-              mode: 'fast',
-              stream: true,
-              signal: controller.signal,
-              onToken: (token) => {
-                lastChunkAtRef.current = Date.now();
-                setStreamStalled(false);
-                if (firstContentAt === null) firstContentAt = performance.now();
-                appendContent(token);
-              },
-            });
-            if (recovered.content.trim()) {
-              finalContent = recovered.content;
-              finalModelUsed = recovered.modelUsed ?? finalModelUsed;
-            }
-          } catch {
-            // If recovery fails or is aborted, fall through gracefully
+        if (!controller.signal.aborted && !finalContent.trim() && effectiveMode === 'deep') {
+          const synthHistory: AiMessage[] = [
+            ...history,
+            { role: 'system', content: 'Give the final answer directly in the requested format. Do not include reasoning.' },
+          ];
+          const recovered = await streamAiDetailed(synthHistory, {
+            mode: 'fast',
+            stream: true,
+            signal: controller.signal,
+            onToken: (token) => {
+              lastChunkAtRef.current = Date.now();
+              setStreamStalled(false);
+              if (firstContentAt === null) firstContentAt = performance.now();
+              appendContent(token);
+            },
+          });
+          if (recovered.content.trim()) {
+            finalContent = recovered.content;
+            finalModelUsed = recovered.modelUsed ?? finalModelUsed;
           }
         }
+        if (!controller.signal.aborted && !finalContent.trim())
+          throw Error('The model returned no answer. Retry with another model.');
 
         const thinkingDurationMs =
           firstContentAt !== null ? Math.round(firstContentAt - startedAt) : result.latencyMs;
@@ -976,7 +969,7 @@ export function PlaygroundPage({
           );
         }
       } finally {
-        abortRef.current = null;
+        if (abortRef.current === controller) abortRef.current = null;
         setSending(false);
         resetStream();
         setAttachments([]);

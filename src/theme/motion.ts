@@ -62,6 +62,7 @@ export function runIrisTransition(
 
   if (
     motionMode === 'minimal' ||
+    document.documentElement.dataset.batterySaver === 'true' ||
     prefersReducedMotion() ||
     typeof document.startViewTransition !== 'function'
   ) {

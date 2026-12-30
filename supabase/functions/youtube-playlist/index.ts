@@ -135,23 +135,24 @@ function parseDurationText(text?: string): number {
 }
 
 async function fetchWithTimeout(
+  signal: AbortSignal,
   url: string,
   init: RequestInit = {},
   timeoutMs = 7500,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(id);
-  }
+  // Keep the deadline active through response body consumption.
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return fetch(url, { ...init, signal: AbortSignal.any([timeout, signal]) });
 }
+
+const unavailable = (title: unknown) =>
+  typeof title === 'string' && /^\[?(?:private|deleted|unavailable) video\]?$/i.test(title.trim());
 
 // =============================================================================
 // TIER 1 (PRIMARY) — Official YouTube Data API v3 (10,000 free units/day)
 // =============================================================================
 async function fetchDurationsViaYouTubeApi(
+  signal: AbortSignal,
   videoIds: string[],
   apiKey: string,
 ): Promise<Map<string, number>> {
@@ -160,9 +161,9 @@ async function fetchDurationsViaYouTubeApi(
     const chunk = videoIds.slice(i, i + 50);
     const url =
       `https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id=${encodeURIComponent(chunk.join(','))}&key=${encodeURIComponent(apiKey)}`;
-    const res = await fetchWithTimeout(url);
-    if (!res.ok) continue;
-    const data = (await res.json()) as {
+    const res = await fetchWithTimeout(signal, url).catch(() => null);
+    if (!res?.ok || signal.aborted) break;
+    const data = (await res.json().catch(() => ({}))) as {
       items?: Array<{ id?: string; contentDetails?: { duration?: string } }>;
     };
     for (const item of data.items ?? []) {
@@ -175,6 +176,7 @@ async function fetchDurationsViaYouTubeApi(
 }
 
 async function extractTier1YouTubeApi(
+  signal: AbortSignal,
   playlistId: string | null,
   videoId: string | null,
   apiKey: string,
@@ -182,7 +184,7 @@ async function extractTier1YouTubeApi(
 ): Promise<ExtractionResult | null> {
   try {
     if (playlistId) {
-      const metaRes = await fetchWithTimeout(
+      const metaRes = await fetchWithTimeout(signal,
         `https://www.googleapis.com/youtube/v3/playlists?part=snippet&id=${encodeURIComponent(playlistId)}&key=${encodeURIComponent(apiKey)}`,
       );
       if (!metaRes.ok) return null;
@@ -213,7 +215,11 @@ async function extractTier1YouTubeApi(
       let pagesFetched = 0;
 
       let totalExpected: number | null = null;
+      const started = Date.now();
+      const visited = new Set<string>();
       do {
+        if (pageToken && visited.has(pageToken)) break;
+        if (pageToken) visited.add(pageToken);
         pagesFetched++;
         const params = new URLSearchParams({
           part: 'snippet,contentDetails',
@@ -223,11 +229,11 @@ async function extractTier1YouTubeApi(
         });
         if (pageToken) params.set('pageToken', pageToken);
 
-        const itemsRes = await fetchWithTimeout(
+        const itemsRes = await fetchWithTimeout(signal,
           `https://www.googleapis.com/youtube/v3/playlistItems?${params.toString()}`,
-        );
-        if (!itemsRes.ok) break;
-        const itemsJson = (await itemsRes.json()) as {
+        ).catch(() => null);
+        if (!itemsRes?.ok || signal.aborted) break;
+        const itemsJson = (await itemsRes.json().catch(() => ({}))) as {
           nextPageToken?: string;
           pageInfo?: { totalResults?: number };
           items?: Array<{
@@ -248,12 +254,14 @@ async function extractTier1YouTubeApi(
           totalExpected = itemsJson.pageInfo.totalResults;
         }
 
-        for (const item of itemsJson.items ?? []) {
+        if (!Array.isArray(itemsJson?.items)) break;
+        for (const item of itemsJson.items) {
+          if (!item) continue;
           const vId =
             item.contentDetails?.videoId || item.snippet?.resourceId?.videoId;
           if (!vId || !VIDEO_ID_RE.test(vId) || seen.has(vId)) continue;
-          const title = item.snippet?.title || `Lecture ${collected.length + 1}`;
-          if (title === 'Deleted video' || title === 'Private video') continue;
+          const title = (typeof item.snippet?.title === 'string' && item.snippet.title.trim()) || `Lecture ${collected.length + 1}`;
+          if (unavailable(title)) continue;
           seen.add(vId);
           collected.push({
             youtubeId: vId,
@@ -266,15 +274,19 @@ async function extractTier1YouTubeApi(
         }
 
         pageToken = itemsJson.nextPageToken;
-        if (initialPageToken || pagesFetched >= 40) break;
+        if (initialPageToken || pagesFetched >= 40 || Date.now() - started > 12_000) break;
       } while (pageToken && collected.length < 2000);
 
       if (collected.length === 0) return null;
 
-      const durations = await fetchDurationsViaYouTubeApi(
-        collected.map((v) => v.youtubeId),
-        apiKey,
-      );
+      const durations = new Map<string, number>();
+      for (let i = 0; i < collected.length && Date.now() - started < 15_000; i += 200) {
+        await Promise.all([0, 50, 100, 150].map(async offset => {
+          const ids = collected.slice(i + offset, i + offset + 50).map(v => v.youtubeId);
+          const chunk = await fetchDurationsViaYouTubeApi(signal, ids, apiKey);
+          for (const [id, duration] of chunk) durations.set(id, duration);
+        }));
+      }
       if (!coverThumb) coverThumb = collected[0].thumbnailUrl;
 
       const isPartial = Boolean(pageToken);
@@ -301,7 +313,7 @@ async function extractTier1YouTubeApi(
     }
 
     if (videoId) {
-      const res = await fetchWithTimeout(
+      const res = await fetchWithTimeout(signal,
         `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(apiKey)}`,
       );
       if (!res.ok) return null;
@@ -460,12 +472,13 @@ function readRendererDurationSec(item: Record<string, unknown>): number {
 }
 
 async function extractTier2InnerTube(
+  signal: AbortSignal,
   playlistId: string | null,
   videoId: string | null,
 ): Promise<ExtractionResult | null> {
   try {
     if (!playlistId && videoId) {
-      const oembedRes = await fetchWithTimeout(
+      const oembedRes = await fetchWithTimeout(signal,
         `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`,
       );
       if (!oembedRes.ok) return null;
@@ -498,7 +511,7 @@ async function extractTier2InnerTube(
 
     if (!playlistId) return null;
     const canonicalUrl = `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`;
-    const htmlRes = await fetchWithTimeout(canonicalUrl, {
+    const htmlRes = await fetchWithTimeout(signal, canonicalUrl, {
       headers: {
         'User-Agent': USER_AGENT,
         'Accept-Language': 'en-US,en;q=0.9',
@@ -534,10 +547,12 @@ async function extractTier2InnerTube(
       for (const item of renderers) {
         const vId = typeof item.videoId === 'string' ? item.videoId : '';
         if (!vId || !VIDEO_ID_RE.test(vId) || seen.has(vId)) continue;
+        const title = readRendererTitle(item, `Lecture ${results.length + 1}`);
+        if (item.isPlayable === false || unavailable(title)) continue;
         seen.add(vId);
         results.push({
           youtubeId: vId,
-          title: readRendererTitle(item, `Lecture ${results.length + 1}`),
+          title,
           durationSec: readRendererDurationSec(item),
           position: results.length,
           thumbnailUrl: `https://i.ytimg.com/vi/${vId}/hqdefault.jpg`,
@@ -564,10 +579,11 @@ async function extractTier2InnerTube(
     const clientVersion = clientVersionMatch?.[1] ?? '2.20241101.01.00';
 
     if (continuationToken && innertubeApiKey && results.length < 2500) {
+      const started = Date.now();
       let loops = 0;
-      while (continuationToken && results.length < 2500 && loops < 60) {
+      while (continuationToken && results.length < 2500 && loops < 60 && Date.now() - started < 12_000) {
         loops++;
-        const browseRes = await fetchWithTimeout(
+        const browseRes = await fetchWithTimeout(signal,
           `https://www.youtube.com/youtubei/v1/browse?key=${encodeURIComponent(innertubeApiKey)}`,
           {
             method: 'POST',
@@ -587,13 +603,14 @@ async function extractTier2InnerTube(
               continuation: continuationToken,
             }),
           },
-        );
-        if (!browseRes.ok) break;
-        const cData = await browseRes.json();
+        ).catch(() => null);
+        if (!browseRes?.ok) break;
+        const cData = await browseRes.json().catch(() => null);
+        if (!cData) break;
         const prevCount = results.length;
         pushRenderers(findKeys(cData, 'playlistVideoRenderer'));
-        continuationToken = findContinuationToken(cData);
         if (results.length === prevCount) break;
+        continuationToken = findContinuationToken(cData);
       }
     }
 
@@ -636,7 +653,7 @@ function isSafePublicHost(host: string): boolean {
   return true;
 }
 
-async function getHealthyInvidiousMirrors(): Promise<string[]> {
+async function getHealthyInvidiousMirrors(signal: AbortSignal): Promise<string[]> {
   const defaults = [
     'https://yewtu.be',
     'https://inv.nadeko.net',
@@ -644,7 +661,7 @@ async function getHealthyInvidiousMirrors(): Promise<string[]> {
     'https://invidious.privacydev.net',
   ];
   try {
-    const res = await fetchWithTimeout('https://api.invidious.io/instances.json', {}, 5000);
+    const res = await fetchWithTimeout(signal, 'https://api.invidious.io/instances.json', {}, 5000);
     if (!res.ok) return defaults;
     const data = await res.json();
     const loaded: string[] = [];
@@ -670,16 +687,18 @@ async function getHealthyInvidiousMirrors(): Promise<string[]> {
 }
 
 async function extractTier3Invidious(
+  signal: AbortSignal,
   playlistId: string | null,
   videoId: string | null,
 ): Promise<ExtractionResult | null> {
-  const mirrors = await getHealthyInvidiousMirrors();
+  const mirrors = await getHealthyInvidiousMirrors(signal);
 
   for (const mirror of mirrors.slice(0, 6)) {
+    if (signal.aborted) break;
     try {
       if (playlistId) {
         let page = 1;
-        const firstRes = await fetchWithTimeout(
+        const firstRes = await fetchWithTimeout(signal,
           `${mirror}/api/v1/playlists/${encodeURIComponent(playlistId)}?page=1`,
           { headers: { 'User-Agent': USER_AGENT } },
           6000,
@@ -701,7 +720,7 @@ async function extractTier3Invidious(
           items: Array<{ videoId?: string; title?: string; lengthSeconds?: number }>,
         ) => {
           for (const v of items) {
-            if (!v.videoId || !VIDEO_ID_RE.test(v.videoId) || seen.has(v.videoId)) continue;
+            if (!v?.videoId || unavailable(v.title) || !VIDEO_ID_RE.test(v.videoId) || seen.has(v.videoId)) continue;
             seen.add(v.videoId);
             results.push({
               youtubeId: v.videoId,
@@ -717,7 +736,7 @@ async function extractTier3Invidious(
 
         while (results.length < totalExpected && results.length < 2500 && page < 60) {
           page++;
-          const nextRes = await fetchWithTimeout(
+          const nextRes = await fetchWithTimeout(signal,
             `${mirror}/api/v1/playlists/${encodeURIComponent(playlistId)}?page=${page}`,
             { headers: { 'User-Agent': USER_AGENT } },
             6000,
@@ -750,7 +769,7 @@ async function extractTier3Invidious(
           };
         }
       } else if (videoId) {
-        const res = await fetchWithTimeout(
+        const res = await fetchWithTimeout(signal,
           `${mirror}/api/v1/videos/${encodeURIComponent(videoId)}`,
           { headers: { 'User-Agent': USER_AGENT } },
           6000,
@@ -840,6 +859,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
+  if (!body) return new Response(JSON.stringify({ error: 'Invalid request.' }), { status: 400, headers });
   const rawTarget =
     typeof body.urlOrId === 'string' && body.urlOrId.trim()
       ? body.urlOrId
@@ -871,22 +891,28 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // Tier 1: Official YouTube Data API v3 (Primary when YOUTUBE_API_KEY secret is set)
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(23_000)]);
   const ytApiKey = Deno.env.get('YOUTUBE_API_KEY')?.trim();
   if (ytApiKey) {
-    const tier1 = await extractTier1YouTubeApi(playlistId, videoId, ytApiKey, pageToken);
+    const tier1 = await extractTier1YouTubeApi(signal, playlistId, videoId, ytApiKey, pageToken);
     if (tier1) {
       return new Response(JSON.stringify(tier1), { status: 200, headers });
     }
   }
 
+  if (pageToken || signal.aborted) {
+    return new Response(JSON.stringify({ error: 'Playlist page unavailable. Retry the import to resume.' }),
+      { status: signal.aborted ? 504 : 502, headers });
+  }
+
   // Tier 2: Zero-Key Native YouTube HTML + InnerTube Continuation / oEmbed
-  const tier2 = await extractTier2InnerTube(playlistId, videoId);
+  const tier2 = await extractTier2InnerTube(signal, playlistId, videoId);
   if (tier2) {
     return new Response(JSON.stringify(tier2), { status: 200, headers });
   }
 
   // Tier 3: Healthy Invidious Mirrors Fallback
-  const tier3 = await extractTier3Invidious(playlistId, videoId);
+  const tier3 = await extractTier3Invidious(signal, playlistId, videoId);
   if (tier3) {
     return new Response(JSON.stringify(tier3), { status: 200, headers });
   }

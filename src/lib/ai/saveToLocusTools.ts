@@ -955,11 +955,60 @@ export async function saveToStickyWall(input: {
 /**
  * 6. Save schedule block to Study Planner (`useScheduleStore`) and verify inserted ID.
  */
+export function normalizePlannerDateInput(raw?: string): string {
+  const today = toLocalIsoDate();
+  if (!raw || typeof raw !== 'string') return today;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed === 'today') return today;
+  if (trimmed === 'tomorrow') {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return toLocalIsoDate(d);
+  }
+  const isoMatch = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(raw.trim());
+  if (!Number.isNaN(parsed.getTime())) return toLocalIsoDate(parsed);
+  return today;
+}
+
+export function normalizePlannerTimeInput(raw?: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toLowerCase();
+  const match24 = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (match24) {
+    const h = Number(match24[1]);
+    const m = Number(match24[2]);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  }
+  const match12 = cleaned.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/);
+  if (match12) {
+    let h = Number(match12[1]);
+    const m = Number(match12[2] ?? '0');
+    const meridiem = match12[3];
+    if (h >= 1 && h <= 12 && m >= 0 && m <= 59) {
+      if (meridiem === 'pm' && h < 12) h += 12;
+      if (meridiem === 'am' && h === 12) h = 0;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
+export function addMinutesToHHMM(hhmm: string, deltaMins: number): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  const total = Math.min(23 * 60 + 59, Math.max(0, (h || 0) * 60 + (m || 0) + deltaMins));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export async function saveToPlannerBlock(input: {
   title: string;
   date?: string;
   startTime?: string;
   endTime?: string;
+  durationMins?: number;
   subject?: string;
   workspaceId?: string | null;
 }): Promise<SaveToLocusResult> {
@@ -972,18 +1021,22 @@ export async function saveToPlannerBlock(input: {
     };
   }
 
-  const date =
-    input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date)
-      ? input.date
-      : toLocalIsoDate();
-  const startTime =
-    input.startTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.startTime)
-      ? input.startTime
-      : '18:00';
-  const endTime =
-    input.endTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.endTime)
-      ? input.endTime
-      : '19:00';
+  const date = normalizePlannerDateInput(input.date);
+  const startTime = normalizePlannerTimeInput(input.startTime) ?? '18:00';
+  const durationMins =
+    typeof input.durationMins === 'number' && Number.isFinite(input.durationMins) && input.durationMins >= 10
+      ? Math.min(480, Math.round(input.durationMins))
+      : 60;
+  const hasExplicitEnd = Boolean(input.endTime && input.endTime.trim());
+  const parsedEnd = normalizePlannerTimeInput(input.endTime);
+  if (hasExplicitEnd && (!parsedEnd || parsedEnd <= startTime)) {
+    return {
+      ok: false,
+      target: 'planner',
+      error: 'Planner end time must be after start time.',
+    };
+  }
+  const endTime = parsedEnd ?? addMinutesToHHMM(startTime, durationMins);
 
   if (startTime >= endTime) {
     return {

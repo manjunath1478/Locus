@@ -228,14 +228,15 @@ export const YouTubeEngine = memo(function YouTubeEngine({
       }
     };
 
+    const mountedMedia = adapterRef.current;
     const persistCurrentTime = (silent = false) => {
-      const adapter = adapterRef.current;
+      const adapter = adapterRef.current ?? mountedMedia;
       if (!adapter) return;
       try {
         const cur = Number.isFinite(adapter.currentTime) ? adapter.currentTime : 0;
         const dur = Number.isFinite(adapter.duration) ? adapter.duration : 0;
         reportDurationIfValid(dur);
-        if (cur > 0 && Math.abs(cur - lastSavedSecRef.current) >= 1) {
+        if (cur >= 1 && Math.floor(cur) !== Math.floor(lastSavedSecRef.current)) {
           lastSavedSecRef.current = cur;
           const reached = shouldAutoCompleteWithWatchTime({
             currentSec: cur,
@@ -724,7 +725,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
           if (adapter) {
             const cur = Number.isFinite(adapter.currentTime) ? adapter.currentTime : 0;
             const dur = Number.isFinite(adapter.duration) ? adapter.duration : s.duration;
-            if (cur > 0 && Math.abs(cur - lastSavedSecRef.current) >= 1) {
+            if (cur >= 1 && Math.floor(cur) !== Math.floor(lastSavedSecRef.current)) {
               lastSavedSecRef.current = cur;
               const done = shouldAutoCompleteWithWatchTime({
                 currentSec: cur,

@@ -53,14 +53,34 @@ export function lane(
 
 const RETRYABLE_LANE_STATUSES = new Set([400, 404, 410, 422, 429, 500, 502, 503, 504]);
 
-export async function requestLane(models: string[], call: (id: string) => Promise<Response>) {
-  let usedModel = models[0];
-  let upstream = await call(usedModel);
-  for (const next of models.slice(1)) {
-    if (!RETRYABLE_LANE_STATUSES.has(upstream.status)) break;
-    await upstream.body?.cancel();
-    usedModel = next;
-    upstream = await call(next);
+export async function requestLane(
+  models: string[],
+  call: (id: string) => Promise<Response>,
+  signal?: AbortSignal,
+) {
+  const candidates = [...new Set(models)];
+  for (const [index, usedModel] of candidates.entries()) {
+    signal?.throwIfAborted();
+    if (index) {
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(signal?.reason); };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', abort);
+          resolve();
+        }, 150 * 2 ** (index - 1));
+        signal?.addEventListener('abort', abort, { once: true });
+      });
+    }
+    let upstream: Response;
+    try {
+      upstream = await call(usedModel);
+    } catch (err) {
+      if (signal?.aborted || index === candidates.length - 1) throw err;
+      continue;
+    }
+    if (!RETRYABLE_LANE_STATUSES.has(upstream.status) || index === candidates.length - 1)
+      return { upstream, usedModel };
+    await upstream.body?.cancel().catch(() => {});
   }
-  return { upstream, usedModel };
+  throw Error('No AI model configured.');
 }

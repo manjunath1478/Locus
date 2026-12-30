@@ -515,15 +515,20 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
     if (
       trimmed.includes('|') &&
       i + 1 < lines.length &&
-      /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(lines[i + 1]!.trim())
+      /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$/.test(lines[i + 1]!.trim())
     ) {
-      const splitCells = (rowLine: string) =>
-        rowLine
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((cell) => cell.trim());
+      const splitCells = (line: string) => {
+        const cells = [''];
+        const value = line.trim().replace(/^\|/, '');
+        for (let j = 0; j < value.length; j++) {
+          const char = value[j];
+          if (char === '\\' && /[\\|]/.test(value[j + 1] ?? '')) cells[cells.length - 1] += value[++j];
+          else if (char === '|') {
+            if (j !== value.length - 1) cells.push('');
+          } else cells[cells.length - 1] += char;
+        }
+        return cells.map(c => c.trim().replaceAll('&#10;', '\n').replaceAll('&#32;', ' ').replaceAll('&amp;', '&'));
+      };
       const headers = splitCells(trimmed);
       i += 2;
       const rows: string[][] = [];
@@ -532,14 +537,15 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
         if (!rowTrim || !rowTrim.includes('|')) break;
         const cells = splitCells(rowTrim);
         while (cells.length < headers.length) cells.push('');
-        rows.push(cells.slice(0, headers.length));
+        while (headers.length < cells.length) headers.push('');
+        rows.push(cells);
         i += 1;
       }
       blocks.push({
         id: makeNoteBlockId('tbl'),
         type: 'table',
         headers,
-        rows,
+        rows: rows.map(row => headers.map((_, col) => row[col] ?? '')),
       });
       continue;
     }
@@ -635,7 +641,7 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
       const nextTrim = lines[i + 1]?.trim() ?? '';
       const startsTable =
         cur.includes('|') &&
-        /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(nextTrim);
+        /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$/.test(nextTrim);
       if (
         !cur ||
         /^(?:-{3,}|\*{3,}|_{3,})$/.test(cur) ||
@@ -691,9 +697,12 @@ export function serializeBlocksToMarkdown(blocks: NoteBlock[]): string {
         break;
       }
       case 'table': {
-        const headerRow = `| ${block.headers.join(' | ')} |`;
+        const escapeCell = (cell: string) => cell.replaceAll('&', '&amp;')
+          .replace(/[\\|]/g, '\\$&').replace(/\r?\n/g, '&#10;')
+          .replace(/^ +| +$/g, spaces => '&#32;'.repeat(spaces.length));
+        const headerRow = `| ${block.headers.map(escapeCell).join(' | ')} |`;
         const sepRow = `| ${block.headers.map(() => '---').join(' | ')} |`;
-        const bodyRows = block.rows.map((r) => `| ${r.join(' | ')} |`);
+        const bodyRows = block.rows.map((r) => `| ${r.map(escapeCell).join(' | ')} |`);
         parts.push([headerRow, sepRow, ...bodyRows].join('\n'));
         break;
       }

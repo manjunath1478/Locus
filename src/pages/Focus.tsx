@@ -346,6 +346,7 @@ export default function FocusPage() {
 
   const effectiveTheme = useThemeStore((s) => s.themeOverride ?? s.themeId);
   const ritualCopyOn = useThemeStore((s) => s.ritualCopyOn);
+  const staticMotion = useThemeStore(s => s.batterySaverMode || s.motionMode === 'minimal');
   const sfxOn = useThemeStore((s) => s.sfxOn);
   const copy = getRitualCopy(effectiveTheme, ritualCopyOn);
 
@@ -358,8 +359,19 @@ export default function FocusPage() {
   const [takeawaySaved, setTakeawaySaved] = useState(false);
   const [focusFace, setFocusFace] = useState<FocusFaceId>(() => loadSavedFocusFace());
   const [customBarExpanded, setCustomBarExpanded] = useState(false);
-  const [quoteIdx, setQuoteIdx] = useState(0);
-  const [quoteHidden, setQuoteHidden] = useState(false);
+  const [mantra] = useState(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem('locus_focus_mantra_v1') ?? '{}');
+      return { index: Number.isSafeInteger(value.index) && value.index >= 0 ? Number(value.index) : 0, hidden: value.hidden === true };
+    } catch { return { index: 0, hidden: false }; }
+  });
+  const [quoteIdx, setQuoteIdx] = useState(mantra.index);
+  const [quoteHidden, setQuoteHidden] = useState(mantra.hidden);
+  useEffect(() => {
+    try { localStorage.setItem('locus_focus_mantra_v1', JSON.stringify({ index: quoteIdx, hidden: quoteHidden })); }
+    catch { /* Keep the selection in memory in private browsing. */ }
+  }, [quoteIdx, quoteHidden]);
+  useEffect(() => { setCustomBarExpanded(false); }, [isRunning]);
   const [deepLockOn, setDeepLockOn] = useState(false);
 
   const savedMantra = useEvents()?.find((e) => e.kind === 'quote');
@@ -436,7 +448,7 @@ export default function FocusPage() {
     const minsParam = Number(sp.get('mins'));
     const titleParam = sp.get('title');
     const subjectParam = sp.get('subject');
-    if (Number.isFinite(minsParam) && minsParam >= 1 && minsParam <= 240) {
+    if (!usePomodoroStore.getState().isRunning && Number.isFinite(minsParam) && minsParam >= 1 && minsParam <= 240) {
       setCustomTimer(clampCustomTimerMins(minsParam));
     }
     if (titleParam) {
@@ -658,7 +670,7 @@ export default function FocusPage() {
                 data-testid={`focus-face-tab-${item.id}`}
                 onClick={() => handleSelectFocusFace(item.id)}
                 className={cn(
-                  'rounded-full px-2.5 py-1 text-[11px] font-medium transition',
+                  'min-h-10 rounded-full px-2.5 py-1 text-xs font-medium transition-transform focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]',
                   focusFace === item.id
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
@@ -841,13 +853,14 @@ export default function FocusPage() {
             <span className="opacity-45">·</span>
             <span className="inline-flex items-center gap-1 text-[var(--accent-primary)]">
               <Pencil className="h-3 w-3" aria-hidden="true" />
-              Edit
+              Details
             </span>
           </button>
         ) : (
           <form
             onSubmit={(e) => {
-              handleApplyCustomTimer(e);
+              if (isRunning) e.preventDefault();
+              else handleApplyCustomTimer(e);
               setCustomBarExpanded(false);
             }}
             onClick={(e) => e.stopPropagation()}
@@ -883,6 +896,8 @@ export default function FocusPage() {
               min={MIN_CUSTOM_TIMER_MINS}
               max={MAX_CUSTOM_TIMER_MINS}
               value={customDraft}
+              readOnly={isRunning}
+              title={isRunning ? 'Pause to change duration' : undefined}
               onChange={(e) => setCustomDraft(e.target.value)}
               aria-label="Custom timer minutes (1 to 240)"
               className={cn(
@@ -898,14 +913,14 @@ export default function FocusPage() {
               variant="accent"
               size="sm"
             >
-              Set
+              {isRunning ? 'Done' : 'Set'}
             </FlowButton>
           </form>
         )}
 
         {/* Centerpiece Timer */}
         <div className="my-4 sm:my-5 w-full">
-          <FocusTimerStage face={focusFace} />
+          <div key={focusFace} className="focus-face-enter"><FocusTimerStage face={focusFace} /></div>
         </div>
 
         {/* Single Clean Start/Pause Pill + Subtle Secondary Actions */}
@@ -913,8 +928,8 @@ export default function FocusPage() {
           onClick={(e) => e.stopPropagation()}
           className="flex flex-wrap items-center justify-center gap-3"
         >
-          {/* Main Start/Pause pill — larger, accent glow when running, haptic press scale */}
-          <FlowButton
+          {/* Main Start/Pause pill */}
+          <FlowButton data-testid="focus-run-toggle"
             variant="accent"
             size="lg"
             leadingIcon={
@@ -1061,7 +1076,7 @@ export default function FocusPage() {
               initial={{ opacity: 0, y: 10, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 6, scale: 0.96 }}
-              transition={PRESS_SPRING}
+              transition={staticMotion ? { duration: 0 } : PRESS_SPRING}
               onClick={(e) => e.stopPropagation()}
               className="mt-4 flex flex-col items-center gap-2"
             >
@@ -1193,8 +1208,8 @@ export default function FocusPage() {
       >
         {/* Compact Target Task Row — glass surface, better select styling, accent mini complete button */}
         <motion.div
-          whileTap={{ scale: 0.99 }}
-          transition={PRESS_SPRING}
+          whileTap={staticMotion ? undefined : { scale: 0.99 }}
+          transition={staticMotion ? { duration: 0 } : PRESS_SPRING}
           className="glass-card flex items-center justify-between gap-3 rounded-locus-md px-4 py-3"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1256,8 +1271,8 @@ export default function FocusPage() {
 
         {/* Compact Utility Bar: Ambient Soundscape Drawer Trigger + Auto-Pause */}
         <motion.div
-          whileTap={{ scale: 0.99 }}
-          transition={PRESS_SPRING}
+          whileTap={staticMotion ? undefined : { scale: 0.99 }}
+          transition={staticMotion ? { duration: 0 } : PRESS_SPRING}
           className="glass-card rounded-locus-md px-4 py-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">

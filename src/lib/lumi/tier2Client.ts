@@ -11,7 +11,9 @@ import {
   useLumiPreferencesStore,
   type LumiVoiceLanguageId,
 } from '@/stores/lumiPreferencesStore';
+import { useCountdownStore } from '@/stores/useCountdownStore';
 import { useHabitStore } from '@/stores/useHabitStore';
+import { useScheduleStore } from '@/stores/useScheduleStore';
 
 export interface Tier2Response {
   reply: string;
@@ -206,11 +208,33 @@ function buildCompactContext(owner: string) {
   const habitState = useHabitStore.getState();
   const habits = habitState.habits
     .filter((h) => !h.archived)
-    .slice(0, 8)
+    .slice(0, 10)
     .map((h) => ({
+      id: h.id,
       title: h.title,
+      targetPerWeek: h.target_per_week,
+      reminderTime: h.reminder_time ?? null,
       doneToday: (habitState.logsByHabitId[h.id] ?? []).includes(today),
     }));
+
+  const scheduleBlocks = useScheduleStore
+    .getState()
+    .blocks.filter((b) => b.recurrence === 'recurring' || b.date >= today)
+    .slice(0, 10)
+    .map((b) => ({
+      id: b.id,
+      title: b.title,
+      date: b.date,
+      startTime: b.startTime,
+      endTime: b.endTime,
+      subjectTag: b.subjectTag,
+    }));
+
+  const upcomingExams = useCountdownStore
+    .getState()
+    .items.filter((e) => e.target_date >= today)
+    .slice(0, 5)
+    .map((e) => ({ title: e.title, targetDate: e.target_date }));
 
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -233,6 +257,8 @@ function buildCompactContext(owner: string) {
       .map((t) => ({ id: t.id, title: t.title, due: t.due_at })),
     courses: full.courses.slice(0, 10).map((c) => ({ id: c.id, title: c.title })),
     habitsToday: habits,
+    plannerBlocks: scheduleBlocks,
+    upcomingExams,
     theme: full.theme,
     actionIds: listAvailableActionIds(),
   };
@@ -266,11 +292,12 @@ function buildTier2SystemPrompt(
     'Use the rolling conversation history to resolve follow-ups like "make it 90 minutes instead", "add a note for this lecture", or "why?".',
     'NEVER fabricate execution, promise "let me create it", or claim an action succeeded unless you emit it inside the JSON "actions" array in THIS SAME response so LOCUS actually executes and verifies it.',
     'NEVER output raw function-call syntax like planner.createBlock({...}) in prose, and NEVER include the word "EXECUTED" or robotic status prefixes.',
-    'When performing ANY app action (creating tasks/blocks/notes/habits/flashcards, navigating, controlling timer/player/settings), ALWAYS return strictly valid JSON: {"reply":"1-2 concise natural sentences","ttsText":"phonetic script for speech","spokenFallback":"optional Romanized fallback","actions":[{"actionId":"...","params":{}}]}. Always use todayDate from Live Screen Context for "today" (never guess old years like 2026-01-01).',
+    'When performing ANY app action (creating/editing/deleting tasks, planner blocks, habits, notes, stickies, flashcards, or controlling timer/player/settings), ALWAYS return strictly valid JSON: {"reply":"1-2 concise natural sentences","ttsText":"phonetic script for speech","spokenFallback":"optional Romanized fallback","actions":[{"actionId":"...","params":{}}]}. Always use todayDate from Live Screen Context for "today" (never guess old years). For edits/deletes, match exact existing items from Live Screen Context (habitsToday, plannerBlocks, pendingTasks).',
+    'Because LOCUS asks the user to confirm before creating, editing, or deleting items, phrase your "reply" for create/edit/delete actions as a clear short confirmation request rather than claiming it is already saved.',
     voiceMode
       ? 'Voice mode is active: keep "reply" to 1-2 short natural spoken sentences with ZERO Markdown or code.'
       : 'For pure study Q&A with no actions, you may answer directly in clean concise Markdown.',
-    'Available actionIds & key params: nav.go({path}), batchify.openCourse({courseQuery}), batchify.playLesson({courseQuery,lessonNumber}), batchify.markLessonComplete({}), tasks.create({title,priority,dueAt}), tasks.complete({query}), tasks.rescheduleOverdue({dueAt}), planner.createBlock({title,date,startTime,endTime}), planner.autoSchedule({}), habits.create({title}), habits.toggleToday({query}), focus.start({minutes,label}), focus.pause({}), focus.reset({}), focus.soundscape({sound,stop}), sticky.create({text,color}), library.createNote({title,content}), library.appendBullets({query,bullets}), flashcards.create({deckTitle,cards:[{front,back}]}), revision.addTopic({title}), revision.startFeynman({topic}), code.openLanguage({language}), mindmap.addNode({label,parentQuery}), settings.setTheme({mode}).',
+    'Available actionIds & key params: nav.go({path}), inspect.workspace({}), batchify.openCourse({courseQuery}), batchify.playLesson({courseQuery,lessonNumber}), batchify.markLessonComplete({}), tasks.create({title,priority,dueAt}), tasks.edit({id,query,title,priority,dueAt}), tasks.complete({query}), tasks.delete({id,query}), tasks.rescheduleOverdue({dueAt}), planner.createBlock({title,date,startTime,endTime,durationMins,subjectTag}), planner.editBlock({id,query,title,date,startTime,endTime,durationMins,subjectTag}), planner.deleteBlock({id,query}), planner.autoSchedule({}), habits.create({title,targetPerWeek,category,reminderTime}), habits.edit({id,query,title,targetPerWeek,reminderTime,category}), habits.delete({id,query}), habits.toggleToday({query}), habits.logProgress({query,value}), focus.start({minutes,label}), focus.pause({}), focus.reset({}), focus.soundscape({sound,stop}), sticky.create({text,color}), sticky.edit({id,query,text,color}), sticky.archive({id,query}), library.createNote({title,content}), library.renameNote({id,query,title}), library.appendBullets({query,bullets}), flashcards.create({deckTitle,cards:[{front,back}]}), revision.addTopic({title}), revision.startFeynman({topic}), code.openLanguage({language}), mindmap.addNode({label,parentQuery}), settings.setTheme({mode}).',
     `Live Screen Context:\n${JSON.stringify(compactCtx)}`,
     `Language target: ${langMeta.label} (${langMeta.scriptLabel})`,
   ].join('\n');

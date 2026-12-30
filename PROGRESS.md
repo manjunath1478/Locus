@@ -154,3 +154,52 @@
 - TypeScript, 56 Vitest tests, 240 Node tests and the PWA production build passed. Vite reported the existing Monaco chunk size warning.
 - Temporary Chrome profiles at desktop and phone widths exercised cache recovery after restart, the model test, settings, model picker, chat, 315-lesson course refinement, tutor, cancellation and deletion followed by refresh. WebLLM and LOCUS agreed on complete and incomplete synthetic caches for both models. The signed-in store retained local data on a simulated denial and removed only the requested course on confirmation.
 - Inference used a simulated worker. Supabase used local HTTP test responses. No live data was removed and no deployment was performed.
+
+## Unified hardening pass across batches 1–3
+
+### Backend, API, calling and sync
+
+- `src/lib/batchSync.ts` and `src/stores/useBatchStore.ts` now persist owner-scoped delete requests before removing the local course. The old 200-entry cutoff could lose pending work. Reconnect, startup and manual retry replay deletions. A returned row or successful scoped absence check allows cleanup. An explicitly denied or failed operation remains queued. Serialized writes, stale-response guards and idempotent imports protect course IDs. Catalog reads page through lectures in groups of 500.
+- `supabase/functions/_shared/lanes.ts`, `supabase/functions/ai-gateway/index.ts`, `src/lib/ai/client.ts` and `src/features/ai-playground/PlaygroundPage.tsx` bound request time, deduplicate model attempts and back off before switching models. Streaming ends on DONE or cancellation. A deep response without answer text gets one fast recovery pass using the original messages. An empty recovery produces an error instead of a blank assistant turn.
+- `supabase/functions/youtube-playlist/index.ts`, `src/lib/youtube/metaClient.ts`, `src/lib/local-ai/course.ts`, `src/pages/Batches.tsx` and `src/components/batches/CourseStudio.tsx` cancel obsolete metadata work. Playlist pages retain valid entries after malformed continuations and filter unavailable videos. Duration requests use bounded batches. Missing durations default to 20 minutes in Course Studio. Reorganization retains lecture IDs and repairs range gaps.
+- `src/components/lumi/LumiVoiceCallView.tsx`, `src/lib/lumi/voiceEngine.ts` and `supabase/functions/stt-proxy/index.ts` select a supported recorder format, preserve the recorded MIME type and filename, gate short or silent clips, bound recording and proxy time, and stop tracks, timers, audio contexts and pending requests on teardown.
+- `src/components/player/LocusPlayer.tsx`, `src/components/player/Html5Engine.tsx`, `src/components/player/YouTubeEngine.tsx` and `src/pages/BatchPlayer.tsx` isolate each lecture's engine and callbacks. The former ref could point at the next lecture during cleanup. Saves compare whole seconds so page lifecycle events avoid duplicate checkpoints while retaining the last changed second.
+
+### Functional fixes and interaction polish
+
+- `src/theme/customThemeEngine.ts`, `src/lib/dexie.ts`, `src/pages/ThemeCreator.tsx` and `src/pages/Settings.tsx` preserve JPEG icons and transition assets in v2 bundles, limit decompression, validate images and support IndexedDB implementations that reject Blob values. The typed edit parameter drives loading. Desktop and mobile previews show separate anchors. Hidden upload inputs now fit their tiles.
+- `src/theme/cinemaScene.ts`, `src/components/theme/CinemaThemeBackdrop.tsx`, `src/stores/useThemeStore.ts`, `src/theme/motion.ts`, `src/index.css` and `index.html` account for embedded PDFs and non-player course routes, eliminate duplicate wallpaper rendering, suspend canvas work while hidden, and honor power and motion preferences. An explicit tilt permission button is available on browsers that require one. Battery Saver remembers the prior player data saver setting.
+- `src/pages/Focus.tsx` keeps the existing timestamp-based timer. The running duration panel is read-only until paused, and planner links cannot reset a running session. Mantra position and visibility persist. Face changes use a short opacity and transform transition.
+- `src/components/dashboard/ContextualQuoteStrip.tsx` uses local calendar days for exams. Photo updates commit only after storage succeeds. Escape cancels inline editing, Enter submits, and Browse courses appears without resume history. Darker photo overlays, visible focus rings and viewport-bounded menus improve readability and keyboard access.
+- `src/lib/noteStudioUtils.ts` and `src/components/library/NoteEditor.tsx` preserve single-column tables, escapes, line breaks and dividers. Table cells are editable. Visual failures are isolated, oversized JSON remains readable as source and Preview returns from raw editing.
+
+### Verification and deployment
+
+- `npx tsc --noEmit` and `npm run build` succeeded. The service worker was generated. Vite warned about espeak browser externalization, a Mermaid annotation, a Monaco circular chunk, mixed imports of the ephemeral file parser and large vendor chunks.
+- The app tsconfig excludes Edge Functions. A separate strict TypeScript check of the four affected functions used the installed Supabase types in place of the remote Deno import. Mock requests covered deep recovery, text fallback, an interrupted stream, private videos, missing durations and malformed playlist pagination. No deployment or live provider requests were made.
+- 41 targeted Node tests and 23 Vitest tests passed. Coverage includes owner isolation, queued deletion after reload and denial, voice gating, SSE completion, table serialization, player reliability and metadata caching. Lane tests now assert the configured model defaults and metadata tests provide the authenticated session used by the real client.
+- `git diff --check` passed. The protected shell, desktop sidebar, mobile bottom navigation and Top HUD have no changes. No dependency changes.
+
+The production preview passed 30 Playwright cases with retries disabled. Five flows ran per project. They covered Focus, the home hero at 360, 390 and 430 CSS pixels, theme archive import through deletion, Control Center and a simulated Lumi permission denial, retry and hangup. A WebKit worker stalled during teardown in the first run. A second run with video disabled passed all 30 cases in 2.3 minutes and exited normally.
+
+| Browser project | Viewport or device preset | Passed | Failed | Skipped |
+| --- | --- | ---: | ---: | ---: |
+| Desktop Chromium | 1440 × 900 | 5 | 0 | 0 |
+| Desktop Firefox | 1440 × 900 | 5 | 0 | 0 |
+| Desktop WebKit | 1440 × 900 | 5 | 0 | 0 |
+| Tablet WebKit | 768 × 1024 | 5 | 0 | 0 |
+| Mobile Chromium | Pixel 7 | 5 | 0 | 0 |
+| Mobile WebKit | iPhone 14 | 5 | 0 | 0 |
+
+The Playwright spec in `tests/e2e/locus-hardening.spec.ts` is local because the repository ignores `tests/`. Screenshots are in `test-results/screenshots/` for manual review. The source regression tests include `src/lib/courseReconnect.vitest.ts` and `src/lib/hardening.vitest.ts`.
+
+Next, validate real microphones and device tilt on phones, measure frame rates, test live provider calls and verify multi-device synchronization under deployed row-level security. A successful owner-scoped read cannot distinguish an absent row from one hidden by a SELECT policy. PDF scaling and malformed chart rendering still need dedicated browser coverage.
+
+Deploy from the linked Supabase project when ready. Both chat functions consume the shared lane module.
+
+```powershell
+supabase functions deploy ai-gateway
+supabase functions deploy gemini-chat
+supabase functions deploy youtube-playlist
+supabase functions deploy stt-proxy
+```

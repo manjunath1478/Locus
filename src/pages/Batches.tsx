@@ -364,6 +364,9 @@ export default function BatchesPage() {
     );
   };
 
+  const playlistAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => playlistAbort.current?.abort(), []);
+
   const handleImportSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!ytUrl.trim()) {
@@ -381,9 +384,13 @@ export default function BatchesPage() {
           ? [activeWorkspaceId]
           : workspaceOrder.slice(0, 1);
 
+    playlistAbort.current?.abort();
+    const controller = new AbortController();
+    playlistAbort.current = controller;
     const res = await importYouTubeBatch(ytUrl.trim(), targetWs, ({ fetchedCount }) => {
-      setImportProgressCount(fetchedCount);
-    });
+      if (!controller.signal.aborted) setImportProgressCount(fetchedCount);
+    }, controller.signal);
+    if (controller.signal.aborted) return;
     setImportLoading(false);
 
     if (res.error || !res.batch) {

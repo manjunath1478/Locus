@@ -84,12 +84,13 @@ function loadHeroBgPrefs(): HeroBgPrefs {
   }
 }
 
-function saveHeroBgPrefs(prefs: HeroBgPrefs): void {
-  if (typeof window === 'undefined') return;
+function saveHeroBgPrefs(prefs: HeroBgPrefs) {
   try {
     window.localStorage.setItem(HERO_BG_STORAGE_KEY, JSON.stringify(prefs));
+    return true;
   } catch {
-    // Ignore storage quota issues
+    pushSmartToast('Could not save the background. Free browser storage or choose a smaller photo.', 'error');
+    return false;
   }
 }
 
@@ -195,11 +196,12 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
   const late = hour < 5 || hour >= 22;
 
   const nearestUpcomingExam = useMemo(() => {
-    const nowMs = now.getTime();
+    const nowMs = Date.parse(getLocalIsoDate(now));
     const upcoming = exams
       .map((e) => ({
         title: e.title,
-        daysLeft: Math.ceil((Date.parse(e.target_date) - nowMs) / 86400000),
+        daysLeft: (Date.parse(e.target_date.length === 10 ? e.target_date :
+          getLocalIsoDate(new Date(e.target_date))) - nowMs) / 86400000,
       }))
       .filter((e) => Number.isFinite(e.daysLeft) && e.daysLeft >= 0)
       .sort((a, b) => a.daysLeft - b.daysLeft);
@@ -213,7 +215,11 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
     let total = 0;
     for (const session of focusSessions) {
       if (!session.completed_at) continue;
-      if (session.completed_at.slice(0, 10) === todayKey) {
+      const parsedDate = new Date(session.completed_at);
+      const sessionKey = Number.isNaN(parsedDate.getTime())
+        ? session.completed_at.slice(0, 10)
+        : getLocalIsoDate(parsedDate);
+      if (sessionKey === todayKey) {
         total += Math.max(0, Math.round(session.duration_mins || 0));
       }
     }
@@ -233,7 +239,11 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
 
   async function save(mantra: string, favorite: string) {
     const record = entry('quote', mantra, favorite, undefined, 'personal');
-    await pulse.events.put(record);
+    try { await pulse.events.put(record); }
+    catch {
+      pushSmartToast('Could not save the mantra. Check browser storage and try again.', 'error');
+      return;
+    }
     next(0);
     add(false);
     setQuoteActionsOpen(false);
@@ -242,22 +252,25 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
         .from('study_preferences')
         .upsert({ user_id: user, mantra, favorite, changed: record.time });
       if (error) {
-        markTableMissing('study_preferences', error);
+        if (isMissingTableOrColumnError(error)) {
+          markTableMissing('study_preferences', error);
+        }
         pushSmartToast('Saved on this device · cloud sync pending', 'info');
       }
     }
   }
 
   const updateBgPrefs = (nextPrefs: HeroBgPrefs) => {
+    if (!saveHeroBgPrefs(nextPrefs)) return false;
     setBgPrefs(nextPrefs);
-    saveHeroBgPrefs(nextPrefs);
+    return true;
   };
 
   const handleUploadCustomWallpaper = async (file: File | null) => {
     if (!file) return;
     try {
       const compressed = await compressCourseCoverFile(file, 1280, 640, 0.8);
-      updateBgPrefs({ scene: 'custom', customUrl: compressed });
+      if (!updateBgPrefs({ scene: 'custom', customUrl: compressed })) return;
       setMenuOpen(false);
       pushSmartToast('Hero atmosphere updated', 'success');
     } catch {
@@ -297,14 +310,14 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
   const cleanSurfaceStyle = useMemo(() => {
     if (effectiveScene === 'custom' && bgPrefs.customUrl) {
       return {
-        backgroundImage: `linear-gradient(100deg, rgba(6,8,14,0.86) 0%, rgba(6,8,14,0.58) 55%, rgba(6,8,14,0.72) 100%), url("${bgPrefs.customUrl}")`,
+        backgroundImage: `linear-gradient(100deg, rgba(6,8,14,0.86) 0%, rgba(6,8,14,0.72) 55%, rgba(6,8,14,0.72) 100%), url("${bgPrefs.customUrl}")`,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
       };
     }
     if (effectiveScene === 'photo' && photo) {
       return {
-        backgroundImage: `linear-gradient(96deg, rgba(5,12,24,0.92), rgba(5,12,24,0.58)), url("${photo}")`,
+        backgroundImage: `linear-gradient(96deg, rgba(5,12,24,0.92), rgba(5,12,24,0.72)), url("${photo}")`,
         backgroundSize: 'cover',
         backgroundPosition: 'center 55%',
       };
@@ -379,7 +392,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
       data-testid="home-editorial-hero"
       style={cleanSurfaceStyle}
       className={cn(
-        'relative overflow-visible rounded-locus-lg border p-4 sm:p-6 transition-colors duration-200',
+        'relative min-w-0 overflow-visible rounded-locus-lg border p-4 sm:p-6',
         usesDarkOverlayText
           ? 'border-white/12 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.6)]'
           : isWarmPaper
@@ -408,7 +421,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
           {/* Today's Study Progress Badge */}
           <span
             data-testid="hero-today-progress-badge"
@@ -444,7 +457,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
               className={cn(
                 'inline-flex max-w-[180px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition hover:border-[var(--accent-border)]',
                 examSoon
-                  ? 'border-amber-500/35 bg-amber-500/12 text-amber-500'
+                  ? usesDarkOverlayText || (!isLight && !isWarmPaper) ? 'border-amber-300/40 bg-black/40 text-amber-200' : 'border-amber-700/30 bg-amber-100 text-amber-950'
                   : pillSurface,
               )}
               title={`${nearestUpcomingExam.title} in ${nearestUpcomingExam.daysLeft} day${nearestUpcomingExam.daysLeft === 1 ? '' : 's'}`}
@@ -466,7 +479,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
               className={cn(
-                'inline-flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-95',
+                'inline-flex h-10 w-10 items-center justify-center rounded-full border transition-transform active:scale-95',
                 pillSurface,
                 'hover:border-[var(--accent-border)]',
               )}
@@ -479,7 +492,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
                 role="dialog"
                 aria-label="Hero customization"
                 data-testid="hero-customize-popover"
-                className="absolute right-0 top-9 z-40 w-64 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)] shadow-xl"
+                className="absolute right-0 top-full z-40 mt-2 max-h-[55dvh] w-[min(16rem,76vw)] overflow-auto rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)] shadow-xl"
               >
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -584,7 +597,7 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
           type="button"
           data-testid="hero-quote-tap-target"
           onClick={() => setQuoteActionsOpen((v) => !v)}
-          className="group block max-w-2xl text-left outline-none"
+          className="group block max-w-full rounded-locus-sm text-left [overflow-wrap:anywhere]"
           title="Tap to shuffle, pin, or write your own mantra"
         >
           <p className={cn('text-[13.5px] leading-relaxed sm:text-sm', textSecondary)}>
@@ -668,6 +681,15 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
                 : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]',
             )}
             name="mantra"
+            aria-label="Study mantra"
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                add(false);
+                setQuoteActionsOpen(false);
+                document.querySelector<HTMLButtonElement>('[data-testid="hero-quote-tap-target"]')?.focus();
+              }
+            }}
             required
             maxLength={180}
             defaultValue={saved?.title}
@@ -724,9 +746,10 @@ export function ContextualQuoteStrip({ photo }: { photo: string }) {
             </span>
           </button>
         ) : (
-          <span className={cn('text-xs', textMuted)}>
-            Ready for a calm, distraction-free block.
-          </span>
+          <button type="button" onClick={() => void nav({ to: '/batches' })}
+            className={cn('min-h-10 rounded-full border px-4 text-xs font-semibold', pillSurface)}>
+            Browse courses
+          </button>
         )}
 
         <button

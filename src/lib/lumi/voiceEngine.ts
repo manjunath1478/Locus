@@ -343,10 +343,42 @@ export function pickSupportedRecorderMimeType(): string | undefined {
   const candidates = [
     'audio/webm;codecs=opus',
     'audio/webm',
-    'audio/mp4;codecs=mp4a.40.2',
     'audio/mp4',
   ];
   return candidates.find((type) => MediaRecorder.isTypeSupported(type));
+}
+
+export function createVoiceRecorder(stream: MediaStream) {
+  const mimeType = pickSupportedRecorderMimeType();
+  if (mimeType) {
+    try { return new MediaRecorder(stream, { mimeType }); }
+    catch { /* Some WebViews advertise an encoder they cannot instantiate. */ }
+  }
+  return new MediaRecorder(stream);
+}
+
+export function createSpeechGate() {
+  let floor = 0.008, voicedMs = 0, last = 0, previous = 0;
+  return (rms: number, now: number, pause: number) => {
+    const elapsed = previous ? Math.min(50, now - previous) : 0;
+    previous = now;
+    if (rms > Math.max(0.016, floor * 2.8)) {
+      if (now - last > pause) voicedMs = 0;
+      voicedMs += elapsed;
+      last = now;
+    } else {
+      floor = 0.94 * floor + 0.06 * rms;
+    }
+    return { speech: voicedMs >= 180, ended: voicedMs >= 180 && now - last >= pause };
+  };
+}
+
+export function voiceFileName(type: string) {
+  const extensions: Record<string, string> = {
+    'audio/mp4': 'mp4', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg',
+    'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mpeg': 'mp3', 'audio/webm': 'webm',
+  };
+  return 'voice.' + (extensions[type.split(';')[0].trim().toLowerCase()] ?? 'webm');
 }
 
 export async function transcribeWithSarvam(
@@ -373,8 +405,8 @@ export async function transcribeWithSarvam(
 
     const meta = getVoiceLanguageMeta(langKey);
     const form = new FormData();
-    const ext = audioBlob.type.includes('mp4') ? 'mp4' : 'webm';
-    form.append('file', audioBlob, `voice.${ext}`);
+    if (!audioBlob.size || signal?.aborted) return { ok: false, transcript: '' };
+    form.append('file', audioBlob, voiceFileName(audioBlob.type));
     form.append('language_code', meta.ttsLocale);
 
     const resp = await fetch(`${url}/functions/v1/stt-proxy`, {
@@ -417,7 +449,7 @@ export async function transcribeWithSarvam(
     return {
       ok: false,
       transcript: '',
-      error: err instanceof Error ? err.message : 'STT request failed.',
+      error: err instanceof Error && err.name === 'TimeoutError' ? 'Transcription timed out. Try again.' : 'Check your connection and retry transcription.',
     };
   }
 }
@@ -473,7 +505,7 @@ export function listen(
     let frame = 0;
     let maxTimer = 0;
     const abortCtrl = new AbortController();
-    const chunks: BlobPart[] = [];
+    const chunks: Blob[] = [];
 
     const cleanup = () => {
       stopped = true;
@@ -488,7 +520,7 @@ export function listen(
         }
       }
       stream?.getTracks().forEach((t) => t.stop());
-      void ctx?.close();
+      void ctx?.close().catch(() => {});
     };
 
     const langKey: LumiVoiceLanguageId = locale.toLowerCase().startsWith('hi')
@@ -497,6 +529,13 @@ export function listen(
         ? 'kn'
         : 'en';
 
+    try {
+      ctx = new AudioContext();
+      void ctx.resume().catch(() => {});
+    } catch {
+      fail('Audio unavailable. Check microphone settings.');
+      return cleanup;
+    }
     void navigator.mediaDevices
       .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       .then((s) => {
@@ -505,24 +544,28 @@ export function listen(
           return;
         }
         stream = s;
-        ctx = new AudioContext();
+        if (!ctx || ctx.state !== 'running') throw Error('Tap to start listening again.');
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 1024;
         ctx.createMediaStreamSource(s).connect(analyser);
         const samples = new Float32Array(analyser.fftSize);
 
-        const mimeType = pickSupportedRecorderMimeType();
-        recorder = new MediaRecorder(s, mimeType ? { mimeType } : undefined);
+        recorder = createVoiceRecorder(s);
+        recorder.onerror = () => { cleanup(); fail('Recording failed. Check your microphone.'); };
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
         recorder.onstop = () => {
-          const blob = new Blob(chunks, { type: mimeType || recorder?.mimeType || 'audio/webm' });
+          const blob = new Blob(chunks, { type: chunks[0]?.type || recorder?.mimeType || 'audio/webm' });
           stream?.getTracks().forEach((t) => t.stop());
-          void ctx?.close();
-          if (stopped && blob.size === 0) return;
+          void ctx?.close().catch(() => {});
+          clearTimeout(maxTimer);
+          cancelAnimationFrame(frame);
+          if (abortCtrl.signal.aborted) return;
+          if (!heardSpeech || !blob.size) { done(''); return; }
           partial('Transcribing…');
           void transcribeWithSarvam(blob, langKey, abortCtrl.signal).then((res) => {
+            if (abortCtrl.signal.aborted) return;
             if (res.ok && res.transcript) done(res.transcript);
             else if (res.error) fail(res.error);
             else done('');
@@ -532,19 +575,16 @@ export function listen(
         partial('Listening…');
 
         let heardSpeech = false;
-        let lastSpeechAt = performance.now();
-        let floor = 0.008;
+        const gate = createSpeechGate();
 
         const tick = (now: number) => {
           if (stopped) return;
           analyser.getFloatTimeDomainData(samples);
           const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
           level(Math.min(1, rms * 7));
-          if (rms < 0.025) floor = 0.96 * floor + 0.04 * rms;
-          if (rms > Math.max(0.024, floor * 3.2)) {
-            heardSpeech = true;
-            lastSpeechAt = now;
-          } else if (!durationMs && heardSpeech && now - lastSpeechAt >= endpointSilenceMs) {
+          const result = gate(rms, now, endpointSilenceMs);
+          heardSpeech ||= result.speech;
+          if (!durationMs && result.ended) {
             stopped = true;
             cancelAnimationFrame(frame);
             if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -554,18 +594,16 @@ export function listen(
         };
         frame = requestAnimationFrame(tick);
 
-        if (durationMs) {
-          maxTimer = window.setTimeout(() => {
-            if (!stopped && recorder && recorder.state !== 'inactive') {
-              stopped = true;
-              cancelAnimationFrame(frame);
-              recorder.stop();
-            }
-          }, durationMs);
-        }
+        maxTimer = window.setTimeout(() => {
+          if (!stopped && recorder && recorder.state !== 'inactive') {
+            stopped = true;
+            cancelAnimationFrame(frame);
+            recorder.stop();
+          }
+        }, Math.min(durationMs || 14_000, 30_000));
       })
       .catch((e) => {
-        if (!stopped) fail('Microphone unavailable · ' + (e instanceof Error ? e.message : String(e)));
+        if (!stopped) { cleanup(); fail('Microphone unavailable · ' + (e instanceof Error ? e.message : String(e))); }
       });
 
     return cleanup;

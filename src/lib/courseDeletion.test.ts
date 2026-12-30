@@ -34,3 +34,19 @@ test('an empty, denied, or mismatched delete cannot be reported as a success', a
     await assert.rejects(deleteRemoteCourse(c, course, owner), /did not confirm/);
   }
 });
+
+test('confirms already absent courses by owner without requiring a single row', async () => {
+  const methods: string[] = [];
+  const db = createClient<Database>('https://test.invalid', 'local-test', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async (url, init) => {
+      methods.push(init?.method ?? '');
+      const endpoint = new URL(String(url));
+      assert.equal(endpoint.searchParams.get('user_id'), 'eq.' + owner);
+      assert.equal(endpoint.searchParams.get('id'), 'eq.' + course);
+      return new Response('[]', { status: 200 });
+    } },
+  });
+  await deleteRemoteCourse(db, course, owner);
+  assert.deepEqual(methods, ['DELETE', 'GET']);
+});

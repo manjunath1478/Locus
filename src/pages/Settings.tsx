@@ -1201,11 +1201,11 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
                                 {custom.greeting || 'Custom theme pack'}
                               </p>
                               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                {iconCount}/12 custom icons · Saved offline
+                                {iconCount}/24 custom icons · Saved offline
                               </p>
                             </button>
 
-                            <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                            <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
                               <Link
                                 to="/themes/create"
                                 search={{ edit: custom.id }}

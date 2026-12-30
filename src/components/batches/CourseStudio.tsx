@@ -141,19 +141,22 @@ export function CourseStudio({
       }
     }
 
+    const controller = new AbortController();
+    let warning = '';
+    setMetadata([]);
     setReading('Reading video details…');
     const timer = setTimeout(
       () =>
-        void sources(normalizedUrls, '', null, 0)
+        void sources(normalizedUrls, '', null, 0, controller.signal, message => { warning = message; })
           .then((rows) => {
             if (!stale) {
               const cleanedRows = rows.map((r) => ({
                 ...r,
                 title: cleanYouTubeTitle(r.title) || r.title,
               }));
-              metadataCacheRef.current.set(normalizedUrls, cleanedRows);
+              if (!warning) metadataCacheRef.current.set(normalizedUrls, cleanedRows);
               setMetadata(cleanedRows);
-              setReading(cleanedRows.length ? '' : 'No available videos');
+              setReading(cleanedRows.length ? warning : 'No available videos');
             }
           })
           .catch((e) => {
@@ -170,6 +173,7 @@ export function CourseStudio({
     );
     return () => {
       stale = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [source, urls]);
@@ -291,14 +295,17 @@ export function CourseStudio({
     ? Math.round((Date.parse(c.deadline + 'T00:00:00') - finish.getTime()) / 86400000)
     : 0;
   async function run(label: string, fn: () => Promise<void>) {
+    abort.current.abort();
+    const controller = new AbortController();
+    abort.current = controller;
     fail('');
     status(label);
     try {
       await fn();
     } catch (e) {
-      fail(String(e));
+      if (!controller.signal.aborted) fail(String(e));
     } finally {
-      status('');
+      if (abort.current === controller) status('');
     }
   }
   function present(next: Course) {
@@ -322,8 +329,7 @@ export function CourseStudio({
       setAiRationale('Grouped instantly using Offline Study Rules.');
       return;
     }
-    const controller = new AbortController();
-    abort.current = controller;
+    const controller = abort.current;
     status(
       'Analyzing ' +
         draft.lessons.length +
@@ -333,6 +339,7 @@ export function CourseStudio({
     const out = await architectCourseWithAi(draft, controller.signal);
     if (controller.signal.aborted) return;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (controller.signal.aborted) return;
     present(out.course);
     record(out.meta);
     setAiRationale(out.rationale);
@@ -341,11 +348,13 @@ export function CourseStudio({
     }
   }
   async function prepare() {
+    const controller = abort.current;
     if (source === 2 || source === 3) {
       let syllabus = source === 2 ? topic.trim() : '';
       if (source === 3 && file) {
         const { parseEphemeralFile } = await import('@/features/ai-playground/ephemeralFileParser');
         const parsed = await parseEphemeralFile(file);
+        if (controller.signal.aborted) return;
         const extracted = parsed.pdfPages?.join('\n') || parsed.extractedText || '';
         syllabus = [syllabus, extracted].filter(Boolean).join('\n');
       }
@@ -369,8 +378,6 @@ export function CourseStudio({
         setAiRationale('Parsed syllabus lines instantly with Offline Study Rules.');
         return;
       }
-      const controller = new AbortController();
-      abort.current = controller;
       status('Building syllabus roadmap with NVIDIA AI…');
       const out = await buildCourseFromSyllabusWithAi(syllabus, c, controller.signal);
       if (controller.signal.aborted) return;
@@ -456,7 +463,7 @@ export function CourseStudio({
           {meta && !busy && (
             <AiEngineBadge meta={meta} offline={meta.source === 'deterministic-engine'} />
           )}
-          {busy && (
+          {busy && busy !== 'Saving…' && (
             <button
               onClick={() => {
                 abort.current.abort();
@@ -779,14 +786,14 @@ export function CourseStudio({
                             +{tier.xp} XP
                           </span>
                         </span>
-                        <span className="mt-0.5 text-[10px] leading-tight text-[var(--text-muted)]">
+                        <span className="mt-0.5 max-w-full text-[10px] leading-tight text-[var(--text-secondary)] [overflow-wrap:anywhere]">
                           {tier.mins}m/day · {tier.tag}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
                   <span className="inline-flex items-center gap-1">
                     <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" aria-hidden="true" />
                     {estimate.length

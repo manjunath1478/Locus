@@ -26,6 +26,9 @@ import { findBestEntityMatch } from '@/lib/lumi/fuzzyMatch';
 import { emitLumiBridge, highlightLumiTarget } from '@/lib/lumi/lumiDomBridge';
 import { getUnifiedLanguageMeta } from '@/lib/code-studio/engineRouter';
 import {
+  addMinutesToHHMM,
+  normalizePlannerDateInput,
+  normalizePlannerTimeInput,
   saveToFlashcards,
   saveToLibraryNote,
   saveToPlannerBlock,
@@ -47,6 +50,7 @@ import {
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useBatchStore } from '@/stores/useBatchStore';
 import { useCommandStore } from '@/stores/useCommandStore';
+import { useCountdownStore } from '@/stores/useCountdownStore';
 import { useHabitStore } from '@/stores/useHabitStore';
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useMusicStore } from '@/stores/useMusicStore';
@@ -97,6 +101,7 @@ export interface LumiActionDefinition<TParams = Record<string, unknown>> {
   module: LumiModuleId;
   label: string;
   destructive?: boolean;
+  requiresConfirm?: boolean;
   execute: (params: TParams, ctx: LumiExecutionContext) => Promise<LumiActionExecutionResult>;
   verify: (result: LumiActionExecutionResult, ctx: LumiExecutionContext) => Promise<boolean>;
   undo?: (snapshot: unknown, ctx: LumiExecutionContext) => Promise<void>;
@@ -127,6 +132,8 @@ export interface ExecutedBatchReport {
   partialFailureSummary?: string;
   skippedDuplicateCount?: number;
   pendingConfirmAction?: PlannedLumiAction;
+  pendingConfirmSummary?: string;
+  pendingRemainingActions?: PlannedLumiAction[];
   mutatedSummary?: string;
   viewRoute?: string;
   highlightId?: string;
@@ -649,6 +656,7 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'tasks.create',
     module: 'tasks',
     label: 'Add task',
+    requiresConfirm: true,
     async execute(
       params: { title?: string; priority?: PriorityLevel; dueAt?: string; subjectTag?: string },
       ctx,
@@ -818,6 +826,7 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'tasks.edit',
     module: 'tasks',
     label: 'Edit task',
+    requiresConfirm: true,
     async execute(params: { id?: string; query?: string; title?: string; priority?: PriorityLevel; dueAt?: string }) {
       const store = useCommandStore.getState();
       const all = Object.values(store.tasksById);
@@ -864,8 +873,9 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'planner.createBlock',
     module: 'planner',
     label: 'Schedule planner block',
+    requiresConfirm: true,
     async execute(
-      params: { title?: string; date?: string; startTime?: string; endTime?: string; subjectTag?: string },
+      params: { title?: string; date?: string; startTime?: string; endTime?: string; durationMins?: number; subjectTag?: string },
       ctx,
     ) {
       const res = await saveToPlannerBlock({
@@ -873,6 +883,7 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
         date: params.date,
         startTime: params.startTime,
         endTime: params.endTime,
+        durationMins: params.durationMins,
         subject: params.subjectTag,
         workspaceId: resolveActiveWorkspace(ctx),
       });
@@ -894,6 +905,83 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     },
     async undo(snapshot) {
       if (typeof snapshot === 'string') useScheduleStore.getState().deleteBlock(snapshot);
+    },
+  },
+
+  'planner.editBlock': {
+    id: 'planner.editBlock',
+    module: 'planner',
+    label: 'Edit planner block',
+    requiresConfirm: true,
+    async execute(
+      params: {
+        id?: string;
+        query?: string;
+        title?: string;
+        date?: string;
+        startTime?: string;
+        endTime?: string;
+        durationMins?: number;
+        subjectTag?: string;
+      },
+    ) {
+      const store = useScheduleStore.getState();
+      const block = params.id
+        ? store.blocks.find((b) => b.id === params.id)
+        : findBestEntityMatch(String(params.query || params.title || ''), store.blocks, (b) => b.title, 0.45)?.item;
+      if (!block) return { ok: false, message: 'Schedule block not found' };
+      const nextDate = params.date ? normalizePlannerDateInput(params.date) : block.date;
+      const nextStart = params.startTime
+        ? (normalizePlannerTimeInput(params.startTime) ?? block.startTime)
+        : block.startTime;
+      const parsedEnd = params.endTime ? normalizePlannerTimeInput(params.endTime) : null;
+      const duration =
+        typeof params.durationMins === 'number' && Number.isFinite(params.durationMins) && params.durationMins >= 10
+          ? Math.min(480, Math.round(params.durationMins))
+          : 60;
+      const nextEnd =
+        parsedEnd && parsedEnd > nextStart
+          ? parsedEnd
+          : params.startTime || params.durationMins
+            ? addMinutesToHHMM(nextStart, duration)
+            : block.endTime > nextStart
+              ? block.endTime
+              : addMinutesToHHMM(nextStart, 60);
+      const nextTitle = params.title?.trim() || block.title;
+      const nextSubject = params.subjectTag?.trim() || block.subjectTag;
+      store.updateBlock(block.id, {
+        title: nextTitle,
+        date: nextDate,
+        startTime: nextStart,
+        endTime: nextEnd,
+        subjectTag: nextSubject,
+      });
+      highlightLumiTarget(block.id);
+      return {
+        ok: true,
+        message: `Updated "${nextTitle}" (${nextDate} ${nextStart}–${nextEnd})`,
+        targetPath: '/planner',
+        entityId: block.id,
+        highlightId: block.id,
+        snapshot: block,
+        data: { nextTitle, nextStart, nextEnd, nextDate },
+      };
+    },
+    async verify(res) {
+      if (!res.ok || !res.entityId) return false;
+      const updated = useScheduleStore.getState().blocks.find((b) => b.id === res.entityId);
+      return Boolean(updated && updated.title === res.data?.nextTitle);
+    },
+    async undo(snapshot: any) {
+      if (snapshot?.id) {
+        useScheduleStore.getState().updateBlock(snapshot.id, {
+          title: snapshot.title,
+          date: snapshot.date,
+          startTime: snapshot.startTime,
+          endTime: snapshot.endTime,
+          subjectTag: snapshot.subjectTag,
+        });
+      }
     },
   },
 
@@ -938,6 +1026,7 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'planner.autoSchedule',
     module: 'planner',
     label: 'Auto-schedule pending tasks',
+    requiresConfirm: true,
     async execute(_params, ctx) {
       const wsId = resolveActiveWorkspace(ctx);
       const pending = Object.values(useCommandStore.getState().tasksById)
@@ -995,19 +1084,38 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'habits.create',
     module: 'habits',
     label: 'Create habit',
-    async execute(params: { title?: string; targetPerWeek?: number }, ctx) {
+    requiresConfirm: true,
+    async execute(
+      params: {
+        title?: string;
+        targetPerWeek?: number;
+        category?: 'Study' | 'Focus' | 'Health' | 'Skills';
+        reminderTime?: string | null;
+        targetValue?: number;
+        unit?: string;
+      },
+      ctx,
+    ) {
       const title = String(params.title || '').trim();
       if (!title) return { ok: false, message: 'Habit name is empty' };
+      const reminder = params.reminderTime ? normalizePlannerTimeInput(params.reminderTime) : null;
+      const targetPerWeek = Math.min(7, Math.max(1, Math.round(Number(params.targetPerWeek) || 7)));
       const created = await useHabitStore.getState().createHabit({
         title,
         workspaceId: resolveActiveWorkspace(ctx),
-        targetPerWeek: params.targetPerWeek ?? 7,
+        targetPerWeek,
+        category: params.category,
+        reminderTime: reminder,
+        targetValue: typeof params.targetValue === 'number' && params.targetValue > 0 ? params.targetValue : undefined,
+        unit: params.unit?.trim() || undefined,
+        habitMode: typeof params.targetValue === 'number' && params.targetValue > 1 ? 'quantitative' : 'binary',
+        frequencyType: targetPerWeek === 7 ? 'daily' : 'weekly_target',
       });
       if (!created) return { ok: false, message: 'Could not create habit' };
       highlightLumiTarget(created.id);
       return {
         ok: true,
-        message: `Added habit "${created.title}"`,
+        message: `Added habit "${created.title}" (${targetPerWeek}×/wk)`,
         targetPath: '/habits',
         entityId: created.id,
         highlightId: created.id,
@@ -1021,6 +1129,104 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     async undo(snapshot) {
       if (typeof snapshot === 'string') {
         await useHabitStore.getState().archiveHabit(snapshot);
+      }
+    },
+  },
+
+  'habits.edit': {
+    id: 'habits.edit',
+    module: 'habits',
+    label: 'Edit habit',
+    requiresConfirm: true,
+    async execute(
+      params: {
+        id?: string;
+        query?: string;
+        title?: string;
+        targetPerWeek?: number;
+        reminderTime?: string | null;
+        category?: 'Study' | 'Focus' | 'Health' | 'Skills';
+      },
+    ) {
+      const store = useHabitStore.getState();
+      const active = store.habits.filter((h) => !h.archived);
+      const habit = params.id
+        ? active.find((h) => h.id === params.id)
+        : findBestEntityMatch(String(params.query || params.title || ''), active, (h) => h.title, 0.45)?.item;
+      if (!habit) return { ok: false, message: 'Habit not found' };
+      const nextTitle = params.title?.trim() || habit.title;
+      const nextTarget = params.targetPerWeek
+        ? Math.min(7, Math.max(1, Math.round(Number(params.targetPerWeek))))
+        : habit.target_per_week;
+      const nextReminder =
+        params.reminderTime !== undefined
+          ? params.reminderTime
+            ? normalizePlannerTimeInput(params.reminderTime)
+            : null
+          : habit.reminder_time;
+      await store.updateHabit(habit.id, {
+        title: nextTitle,
+        target_per_week: nextTarget,
+        reminder_time: nextReminder,
+        ...(params.category ? { category: params.category } : {}),
+      });
+      highlightLumiTarget(habit.id);
+      return {
+        ok: true,
+        message: `Updated habit "${nextTitle}" (${nextTarget}×/wk)`,
+        targetPath: '/habits',
+        entityId: habit.id,
+        highlightId: habit.id,
+        snapshot: habit,
+        data: { nextTitle },
+      };
+    },
+    async verify(res) {
+      if (!res.ok || !res.entityId) return false;
+      const h = useHabitStore.getState().habits.find((x) => x.id === res.entityId);
+      return Boolean(h && h.title === res.data?.nextTitle);
+    },
+    async undo(snapshot: any) {
+      if (snapshot?.id) {
+        await useHabitStore.getState().updateHabit(snapshot.id, {
+          title: snapshot.title,
+          target_per_week: snapshot.target_per_week,
+          reminder_time: snapshot.reminder_time,
+          category: snapshot.category,
+        });
+      }
+    },
+  },
+
+  'habits.delete': {
+    id: 'habits.delete',
+    module: 'habits',
+    label: 'Delete habit',
+    destructive: true,
+    async execute(params: { id?: string; query?: string }) {
+      const store = useHabitStore.getState();
+      const active = store.habits.filter((h) => !h.archived);
+      const habit = params.id
+        ? active.find((h) => h.id === params.id)
+        : findBestEntityMatch(String(params.query || ''), active, (h) => h.title, 0.45)?.item;
+      if (!habit) return { ok: false, message: 'Habit not found' };
+      await store.archiveHabit(habit.id);
+      return {
+        ok: true,
+        message: `Removed habit "${habit.title}"`,
+        targetPath: '/habits',
+        entityId: habit.id,
+        snapshot: habit.id,
+      };
+    },
+    async verify(res) {
+      if (!res.ok || !res.entityId) return false;
+      const h = useHabitStore.getState().habits.find((x) => x.id === res.entityId);
+      return Boolean(!h || h.archived);
+    },
+    async undo(snapshot) {
+      if (typeof snapshot === 'string') {
+        await useHabitStore.getState().updateHabit(snapshot, { archived: false });
       }
     },
   },
@@ -1286,6 +1492,7 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'sticky.create',
     module: 'sticky',
     label: 'Pin sticky note',
+    requiresConfirm: true,
     async execute(params: { text?: string; color?: string }, ctx) {
       const text = String(params.text || '').trim();
       if (!text) return { ok: false, message: 'Sticky note text is empty' };
@@ -1323,6 +1530,56 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
         window.localStorage.setItem(
           snapshot.notesKey,
           JSON.stringify(list.filter((n) => n.id !== snapshot.noteId)),
+        );
+        dispatchStickyWallChange();
+        await emitLumiBridge('sticky:refresh', {});
+      }
+    },
+  },
+
+  'sticky.edit': {
+    id: 'sticky.edit',
+    module: 'sticky',
+    label: 'Edit sticky note',
+    requiresConfirm: true,
+    async execute(params: { id?: string; query?: string; text?: string; color?: string }, ctx) {
+      const wsId = resolveActiveWorkspace(ctx);
+      const { notesKey } = getStickyStorageKeys(ctx.userId || 'guest_default', wsId);
+      if (typeof window === 'undefined') return { ok: false, message: 'Storage unavailable' };
+      const list = safeJsonParse<WallStickyNote[]>(window.localStorage.getItem(notesKey), []);
+      const target = params.id
+        ? list.find((n) => n.id === params.id)
+        : findBestEntityMatch(String(params.query || ''), list, (n) => n.text, 0.4)?.item;
+      if (!target) return { ok: false, message: 'Sticky note not found' };
+      const nextText = params.text?.trim() || target.text;
+      const nextColor = params.color
+        ? (STICKY_COLOR_MAP[String(params.color).toLowerCase()] ?? target.color)
+        : target.color;
+      const updated = list.map((n) => (n.id === target.id ? { ...n, text: nextText, color: nextColor } : n));
+      window.localStorage.setItem(notesKey, JSON.stringify(updated));
+      dispatchStickyWallChange();
+      await emitLumiBridge('sticky:refresh', {});
+      return {
+        ok: true,
+        message: `Updated sticky "${nextText.slice(0, 32)}"`,
+        targetPath: '/sticky-walls',
+        entityId: target.id,
+        snapshot: { notesKey, prev: target },
+        data: { notesKey, nextText },
+      };
+    },
+    async verify(res) {
+      if (!res.ok || !res.data?.notesKey || !res.entityId) return false;
+      if (typeof window === 'undefined') return true;
+      const list = safeJsonParse<WallStickyNote[]>(window.localStorage.getItem(String(res.data.notesKey)), []);
+      return list.some((n) => n.id === res.entityId && n.text === res.data?.nextText);
+    },
+    async undo(snapshot: any) {
+      if (typeof window !== 'undefined' && snapshot?.notesKey && snapshot?.prev) {
+        const list = safeJsonParse<WallStickyNote[]>(window.localStorage.getItem(snapshot.notesKey), []);
+        window.localStorage.setItem(
+          snapshot.notesKey,
+          JSON.stringify(list.map((n) => (n.id === snapshot.prev.id ? snapshot.prev : n))),
         );
         dispatchStickyWallChange();
         await emitLumiBridge('sticky:refresh', {});
@@ -1452,6 +1709,7 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     id: 'library.createNote',
     module: 'library',
     label: 'Create study note',
+    requiresConfirm: true,
     async execute(params: { title?: string; content?: string }, ctx) {
       const title = String(params.title || 'Lumi Study Note').trim();
       const contentMd = String(params.content || `# ${title}\n\n- `).trim();
@@ -1480,6 +1738,41 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     async undo(snapshot) {
       if (typeof snapshot === 'string') {
         await useLibraryStore.getState().trashNote(snapshot);
+      }
+    },
+  },
+
+  'library.renameNote': {
+    id: 'library.renameNote',
+    module: 'library',
+    label: 'Rename study note',
+    requiresConfirm: true,
+    async execute(params: { id?: string; query?: string; title?: string }) {
+      const lib = useLibraryStore.getState();
+      const notes = Object.values(lib.materialsById).filter((m) => m.file_type === 'note');
+      const target = params.id
+        ? lib.materialsById[params.id]
+        : findBestEntityMatch(String(params.query || ''), notes, (m) => m.title, 0.45)?.item;
+      const nextTitle = String(params.title || '').trim();
+      if (!target || !nextTitle) return { ok: false, message: 'Note or new title missing' };
+      const prevTitle = target.title;
+      await lib.updateMarkdownNote(target.id, { title: nextTitle });
+      return {
+        ok: true,
+        message: `Renamed "${prevTitle}" to "${nextTitle}"`,
+        targetPath: '/library',
+        entityId: target.id,
+        snapshot: { id: target.id, prevTitle },
+        data: { nextTitle },
+      };
+    },
+    async verify(res) {
+      if (!res.ok || !res.entityId) return false;
+      return useLibraryStore.getState().materialsById[res.entityId]?.title === res.data?.nextTitle;
+    },
+    async undo(snapshot: any) {
+      if (snapshot?.id && snapshot?.prevTitle) {
+        await useLibraryStore.getState().updateMarkdownNote(snapshot.id, { title: snapshot.prevTitle });
       }
     },
   },
@@ -2161,6 +2454,34 @@ const ACTION_DEFINITIONS: Record<string, LumiActionDefinition<any>> = {
     },
   },
 
+  'inspect.workspace': {
+    id: 'inspect.workspace',
+    module: 'lumi',
+    label: 'Check live workspace state',
+    async execute() {
+      const today = toLocalIsoDate();
+      const habits = useHabitStore.getState().habits.filter((h) => !h.archived);
+      const blocks = useScheduleStore
+        .getState()
+        .blocks.filter((b) => b.recurrence === 'recurring' || b.date >= today);
+      const tasks = Object.values(useCommandStore.getState().tasksById).filter((t) => !t.is_done);
+      const exams = useCountdownStore.getState().items.filter((e) => e.target_date >= today);
+      return {
+        ok: true,
+        message: `${tasks.length} open tasks · ${habits.length} habits · ${blocks.length} planner blocks · ${exams.length} upcoming exams`,
+        data: {
+          tasks: tasks.length,
+          habits: habits.length,
+          blocks: blocks.length,
+          exams: exams.length,
+        },
+      };
+    },
+    async verify(res) {
+      return res.ok;
+    },
+  },
+
   'lumi.undoLast': {
     id: 'lumi.undoLast',
     module: 'lumi',
@@ -2193,9 +2514,54 @@ export function createExecutionContext(
   };
 }
 
+export function formatPendingActionSummary(
+  item: PlannedLumiAction,
+  def: LumiActionDefinition<any>,
+): string {
+  const p = item.params ?? {};
+  const title = typeof p.title === 'string' && p.title.trim() ? p.title.trim() : '';
+  const query = typeof p.query === 'string' && p.query.trim() ? p.query.trim() : '';
+  switch (item.actionId) {
+    case 'habits.create':
+      return `Create habit "${title || 'New habit'}" (${Math.min(7, Math.max(1, Math.round(Number(p.targetPerWeek) || 7)))}×/week)`;
+    case 'habits.edit':
+      return `Update habit "${query || title || 'selected habit'}"${title ? ` → "${title}"` : ''}${p.targetPerWeek ? ` (${p.targetPerWeek}×/week)` : ''}`;
+    case 'habits.delete':
+      return `Delete habit "${query || title || 'selected habit'}"`;
+    case 'planner.createBlock': {
+      const date = normalizePlannerDateInput(typeof p.date === 'string' ? p.date : undefined);
+      const start = normalizePlannerTimeInput(typeof p.startTime === 'string' ? p.startTime : undefined) ?? '18:00';
+      const parsedEnd = normalizePlannerTimeInput(typeof p.endTime === 'string' ? p.endTime : undefined);
+      const dur = typeof p.durationMins === 'number' && p.durationMins >= 10 ? p.durationMins : 60;
+      const end = parsedEnd && parsedEnd > start ? parsedEnd : addMinutesToHHMM(start, dur);
+      return `Schedule "${title || 'Study Block'}" on ${date} (${start}–${end})`;
+    }
+    case 'planner.editBlock':
+      return `Update planner block "${query || title || 'selected block'}"${p.startTime ? ` to ${p.startTime}` : ''}${p.date ? ` on ${p.date}` : ''}`;
+    case 'planner.deleteBlock':
+      return `Delete planner block "${query || title || 'selected block'}"`;
+    case 'tasks.create':
+      return `Create task "${title || 'New task'}"${p.priority ? ` (${p.priority})` : ''}`;
+    case 'tasks.edit':
+      return `Update task "${query || title || 'selected task'}"${title ? ` → "${title}"` : ''}`;
+    case 'tasks.delete':
+      return `Delete task "${query || title || 'selected task'}"`;
+    case 'sticky.create':
+      return `Pin sticky note "${String(p.text || '').trim().slice(0, 40)}"`;
+    case 'sticky.edit':
+      return `Edit sticky note "${query || String(p.text || '').trim().slice(0, 32)}"`;
+    case 'library.createNote':
+      return `Create note "${title || 'Lumi Study Note'}"`;
+    case 'library.renameNote':
+      return `Rename note "${query || 'selected note'}" → "${title}"`;
+    default:
+      return item.label || def.label;
+  }
+}
+
 /**
  * Runs an ordered array of actions sequentially through the Verification Gate,
- * pausing cleanly if any step is destructive and not yet confirmed.
+ * pausing cleanly before destructive or mutating actions until confirmed.
  */
 export async function executeLumiActions(
   planned: PlannedLumiAction[],
@@ -2203,6 +2569,7 @@ export async function executeLumiActions(
   options: {
     onStepUpdate?: (steps: ActionFeedStep[]) => void;
     allowDestructive?: boolean;
+    confirmMutations?: boolean;
     bypassIdempotency?: boolean;
   } = {},
 ): Promise<ExecutedBatchReport> {
@@ -2239,18 +2606,23 @@ export async function executeLumiActions(
     if (risk === 'confirm') highestRisk = 'confirm';
     else if (risk === 'undoable' && highestRisk === 'instant') highestRisk = 'undoable';
 
-    if (def.destructive && !options.allowDestructive) {
+    const needsGate = Boolean(def.destructive || (options.confirmMutations && def.requiresConfirm));
+    if (needsGate && !options.allowDestructive) {
+      const summary = formatPendingActionSummary(item, def);
       steps[i] = {
         ...steps[i],
+        label: summary,
         status: 'needs_confirm',
-        detail: `Confirm "${def.label}" before executing`,
+        detail: `Confirm: ${summary}`,
       };
       options.onStepUpdate?.([...steps]);
       return {
         steps,
         allVerified: false,
         riskTier: 'confirm',
-        pendingConfirmAction: item,
+        pendingConfirmAction: { ...item, label: summary },
+        pendingConfirmSummary: summary,
+        pendingRemainingActions: planned.slice(i + 1),
       };
     }
 
