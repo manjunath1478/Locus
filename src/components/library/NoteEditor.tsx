@@ -11,6 +11,8 @@ import {
   useDeleteConfirmation,
 } from '@/components/ui/ConfirmDeleteDialog';
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -18,6 +20,9 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
+const LazyAIMathMarkdown = lazy(() =>
+  import('@/components/ai-studio/AIMathMarkdown').then((m) => ({ default: m.AIMathMarkdown })),
+);
 import {
   Archive,
   ArchiveRestore,
@@ -1516,7 +1521,171 @@ export function NoteEditor({
           );
         }
 
+        if (block.type === 'divider') {
+          return (
+            <div key={block.id} className="group/hr relative flex items-center py-2">
+              <hr className="w-full border-0 border-t border-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onClick={() => setBlocks((prev) => prev.filter((b) => b.id !== block.id))}
+                aria-label="Remove divider"
+                className="ml-2 opacity-0 transition group-hover/hr:opacity-100 text-[var(--text-muted)] hover:text-rose-500"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          );
+        }
+
+        if (block.type === 'table') {
+          return (
+            <div
+              key={block.id}
+              className="group/tbl relative overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70"
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/75">
+                      {block.headers.map((header, hIdx) => (
+                        <th
+                          key={hIdx}
+                          className="px-3 py-2 font-semibold text-[var(--text-primary)] whitespace-nowrap"
+                        >
+                          <RichInlineText text={header} material={material} />
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={rIdx} className="hover:bg-[var(--bg-pill-track)]/35">
+                        {row.map((cell, cIdx) => (
+                          <td key={cIdx} className="px-3 py-2 text-[var(--text-secondary)] align-top">
+                            <RichInlineText text={cell} material={material} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  requestDelete({
+                    title: 'Remove table?',
+                    description: 'Delete this table from the note?',
+                    confirmLabel: 'Remove Table',
+                    onConfirm: () => setBlocks((prev) => prev.filter((b) => b.id !== block.id)),
+                  })
+                }
+                aria-label="Remove table"
+                className="absolute top-1.5 right-1.5 rounded p-1 opacity-0 transition group-hover/tbl:opacity-100 text-[var(--text-muted)] hover:bg-[var(--bg-pill-track)] hover:text-rose-500"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          );
+        }
+
         if (block.type === 'code') {
+          const langLower = (block.language || '').trim().toLowerCase();
+          const trimmedCode = block.code.trim();
+          const isRichAiVisual =
+            langLower === 'locus-chart' ||
+            langLower === 'locus-graph' ||
+            langLower === 'locus-interactive' ||
+            langLower === 'mermaid';
+          let parsedJsonRows: Array<Record<string, unknown>> | null = null;
+          if (!isRichAiVisual && (langLower === 'json' || !langLower) && /^[[{]/.test(trimmedCode)) {
+            try {
+              const parsed = JSON.parse(trimmedCode) as unknown;
+              if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((x) => x && typeof x === 'object' && !Array.isArray(x))) {
+                parsedJsonRows = parsed as Array<Record<string, unknown>>;
+              } else if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray((parsed as { data?: unknown }).data)) {
+                const arr = (parsed as { data: unknown[] }).data;
+                if (arr.length > 0 && arr.every((x) => x && typeof x === 'object' && !Array.isArray(x))) {
+                  parsedJsonRows = arr as Array<Record<string, unknown>>;
+                }
+              }
+            } catch {
+              parsedJsonRows = null;
+            }
+          }
+          if (isRichAiVisual && activeBlockId !== block.id) {
+            const fenced = `\`\`\`${langLower}\n${block.code}\n\`\`\``;
+            return (
+              <div
+                key={block.id}
+                className="group/vis relative overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2"
+              >
+                <Suspense fallback={<div className="p-3 text-xs text-[var(--text-muted)]">Rendering visual…</div>}>
+                  <LazyAIMathMarkdown content={fenced} />
+                </Suspense>
+                <div className="mt-1 flex justify-end gap-1.5 px-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveBlockId(block.id)}
+                    className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    Edit Source
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBlocks((prev) => prev.filter((b) => b.id !== block.id))}
+                    aria-label="Remove visual block"
+                    className="rounded-full border border-[var(--border-subtle)] p-1 text-[var(--text-muted)] hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          if (parsedJsonRows && activeBlockId !== block.id) {
+            const cols = Array.from(new Set(parsedJsonRows.flatMap((r) => Object.keys(r))));
+            return (
+              <div
+                key={block.id}
+                className="overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/75"
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-pill-track)]/75">
+                        {cols.map((col) => (
+                          <th key={col} className="px-3 py-2 font-semibold capitalize text-[var(--text-primary)] whitespace-nowrap">
+                            {col.replace(/[_-]+/g, ' ')}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {parsedJsonRows.map((row, idx) => (
+                        <tr key={idx} className="hover:bg-[var(--bg-pill-track)]/35">
+                          {cols.map((col) => (
+                            <td key={col} className="px-3 py-2 text-[var(--text-secondary)]">
+                              {typeof row[col] === 'object' && row[col] !== null ? JSON.stringify(row[col]) : String(row[col] ?? '')}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex justify-end gap-1.5 border-t border-[var(--border-subtle)] px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveBlockId(block.id)}
+                    className="text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    View Raw JSON
+                  </button>
+                </div>
+              </div>
+            );
+          }
           return (
             <div
               key={block.id}

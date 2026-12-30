@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import type { CinemaSceneRecipe } from '@/theme/cinemaScene';
 import type {
   AiEmbedding,
   CourseBlueprint,
@@ -27,12 +28,15 @@ export interface CachedBlobRecord {
 export interface CustomThemeRecord {
   id: string;
   name: string;
+  description?: string;
   primaryHex: string;
   secondaryHex: string;
   greeting?: string;
   focusCta?: string;
   icons: Partial<Record<ThemeIconFileName, Blob>>;
   wallpaperBlob?: Blob | null;
+  characterBlob?: Blob | null;
+  sceneRecipe?: CinemaSceneRecipe | null;
   transitionImageBlob?: Blob | null;
   createdAt: number;
   updatedAt: number;

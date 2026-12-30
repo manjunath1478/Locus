@@ -537,7 +537,7 @@ export const PlayerResumePill = memo(function PlayerResumePill({
   const hasStarted = usePlayerStore((s) => s.hasStarted);
   const currentSec = usePlayerStore((s) => Math.floor(s.currentTime));
 
-  if (dismissed || hasStarted || currentSec < 5) {
+  if (dismissed || hasStarted || currentSec < 1) {
     return null;
   }
 

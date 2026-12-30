@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
+  BatteryCharging,
   Bell,
   Calendar,
   CalendarClock,
@@ -876,8 +877,10 @@ export function TopHudControlCenter() {
 
   const colorMode = useThemeStore((s) => s.colorMode);
   const surfaceFinish = useThemeStore((s) => s.surfaceFinish);
+  const batterySaverMode = useThemeStore((s) => s.batterySaverMode);
   const setColorMode = useThemeStore((s) => s.setColorMode);
   const setSurfaceFinish = useThemeStore((s) => s.setSurfaceFinish);
+  const setBatterySaverMode = useThemeStore((s) => s.setBatterySaverMode);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -1212,6 +1215,42 @@ export function TopHudControlCenter() {
                   checked={isFullscreen}
                   onChange={() => void handleToggleFullscreen()}
                   ariaLabel="Toggle Fullscreen Mode"
+                />
+              </div>
+
+              <div className="h-px bg-[rgba(28,25,23,0.07)] dark:bg-white/[0.07]" />
+
+              <div
+                data-testid="tophud-control-center-battery-saver-row"
+                className="flex items-center justify-between gap-3"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span
+                    className={cn(
+                      'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-locus-xs',
+                      batterySaverMode
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-[rgba(28,25,23,0.06)] text-[var(--text-secondary)] dark:bg-white/[0.08]',
+                    )}
+                  >
+                    <BatteryCharging className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      Battery Saver
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {batterySaverMode
+                        ? 'Cool mode · Blur & heavy FX off'
+                        : 'Standard · Full Liquid Glass'}
+                    </div>
+                  </div>
+                </div>
+                <AppleSwitch
+                  size="sm"
+                  checked={batterySaverMode}
+                  onChange={setBatterySaverMode}
+                  ariaLabel="Toggle Battery Saver Cool Mode"
                 />
               </div>
             </div>

@@ -218,6 +218,39 @@ input[type='range']:focus-visible {
   }
 }
 
+/* Dedicated Mobile Battery Saver / Cool Mode:
+   Zero backdrop-filter compositing, solid OLED/Warm-Alabaster surfaces, no glow rims or decorative loops */
+[data-battery-saver='true'] .liquid-glass,
+[data-battery-saver='true'] .study-panel,
+[data-battery-saver='true'] .glass-card,
+[data-battery-saver='true'] .apple-grouped-surface,
+[data-battery-saver='true'] .pulse-hero button,
+[data-battery-saver='true'] [class*='backdrop-blur'] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+[data-battery-saver='true'] .liquid-glass {
+  --pane: #FDFCF8;
+  background: #FDFCF8 !important;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.06) !important;
+}
+[data-battery-saver='true'][data-mode='extra-dark'] .liquid-glass {
+  --pane: #0A0B0F;
+  background: #0A0B0F !important;
+  box-shadow: none !important;
+}
+[data-battery-saver='true'] .liquid-glass[data-glow='true']::after,
+[data-battery-saver='true'] .liquid-glass::before {
+  display: none !important;
+  animation: none !important;
+}
+[data-battery-saver='true'] .animate-pulse,
+[data-battery-saver='true'] .animate-bounce,
+[data-battery-saver='true'] .animate-ping,
+[data-battery-saver='true'] [data-aura-pulse='true'] {
+  animation: none !important;
+}
+
 .liquid-glass[data-mode-name='Support'] {
   background:
     radial-gradient(ellipse at 5% 15%, #37cbb630, transparent 60%),

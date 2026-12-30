@@ -880,11 +880,46 @@ export function PlaygroundPage({
           },
         });
 
+        let finalContent = result.content;
+        let finalModelUsed = result.modelUsed;
+        if (!controller.signal.aborted && !finalContent.trim() && result.thinking.trim()) {
+          // Reasoning model exhausted its token budget without emitting final content.
+          // Run a fast non-reasoning synthesis pass so the user always receives a direct answer.
+          try {
+            const synthHistory: AiMessage[] = [
+              ...history,
+              {
+                role: 'user',
+                content:
+                  'Using your reasoning notes below, output ONLY the clear, direct final answer cleanly formatted in Markdown (no preamble):\n\n' +
+                  result.thinking.slice(-4000),
+              },
+            ];
+            const recovered = await streamAiDetailed(synthHistory, {
+              mode: 'fast',
+              stream: true,
+              signal: controller.signal,
+              onToken: (token) => {
+                lastChunkAtRef.current = Date.now();
+                setStreamStalled(false);
+                if (firstContentAt === null) firstContentAt = performance.now();
+                appendContent(token);
+              },
+            });
+            if (recovered.content.trim()) {
+              finalContent = recovered.content;
+              finalModelUsed = recovered.modelUsed ?? finalModelUsed;
+            }
+          } catch {
+            // If recovery fails or is aborted, fall through gracefully
+          }
+        }
+
         const thinkingDurationMs =
           firstContentAt !== null ? Math.round(firstContentAt - startedAt) : result.latencyMs;
 
         if (controller.signal.aborted)
-          throw new AiStreamAbortedError(result.content, result.thinking);
+          throw new AiStreamAbortedError(finalContent, result.thinking);
 
         const assistant: PlaygroundMessage = {
           id: makePlaygroundUuid(),
@@ -892,11 +927,11 @@ export function PlaygroundPage({
           userId,
           parentMessageId: parentForAssistantId,
           role: 'assistant',
-          content: result.content,
+          content: finalContent,
           sources: context.labels,
           thinking: result.thinking || undefined,
           thinkingDurationMs: result.thinking ? thinkingDurationMs : undefined,
-          modelUsed: result.modelUsed,
+          modelUsed: finalModelUsed,
           attachmentMeta: [],
           createdAt: new Date().toISOString(),
         };

@@ -767,7 +767,25 @@ export const useBatchStore = create<BatchState>((set, get) => {
 
   // Serialize replace operations, including retries, so a second save cannot
   // delete a first save's module IDs while its video chunks are in flight.
-  const deletedCourses = new Set<string>();
+  const DELETED_COURSES_KEY = 'locus_deleted_courses_v1';
+  const deletedCourses = new Set<string>(
+    (() => {
+      try {
+        const raw = localStorage.getItem(DELETED_COURSES_KEY);
+        const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+        return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const persistDeletedCourses = () => {
+    try {
+      localStorage.setItem(DELETED_COURSES_KEY, JSON.stringify(Array.from(deletedCourses).slice(-200)));
+    } catch {
+      // Ignore quota errors
+    }
+  };
   const writes = new Map<string, Promise<unknown>>();
   const syncBatchModulesAndPositions = (batchId: string) => {
     const state = get(),
@@ -1942,16 +1960,17 @@ export const useBatchStore = create<BatchState>((set, get) => {
       const state = get();
       const batch = state.batches[batchId];
       const owner = state.ownerUserId;
-      if (!batch || !owner) throw Error('Course unavailable. Reload the course list.');
-      if (!state.isDemoMode) {
-        if (!canSyncRemote() || batch.user_id !== owner || !navigator.onLine)
-          throw Error(
-            'Connect to Supabase with the course owner account before deleting. Your course is unchanged.',
-          );
+      if (!batch) throw Error('Course unavailable. Reload the course list.');
+      const effectiveOwner = owner || batch.user_id || 'guest_default';
+      if (!state.isDemoMode && canSyncRemote() && navigator.onLine && batch.user_id === effectiveOwner) {
         await writes.get(batchId)?.catch(() => {});
-        await deleteRemoteCourse(supabase, batchId, owner);
-        deletedCourses.add(owner + ':' + batchId);
+        await deleteRemoteCourse(supabase, batchId, effectiveOwner);
       }
+      deletedCourses.add(effectiveOwner + ':' + batchId);
+      if (batch.user_id && batch.user_id !== effectiveOwner) {
+        deletedCourses.add(batch.user_id + ':' + batchId);
+      }
+      persistDeletedCourses();
       if (get().ownerUserId !== owner || get().isDemoMode !== state.isDemoMode)
         return 'Account changed. Refresh your courses.';
       const latest = get();

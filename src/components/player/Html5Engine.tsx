@@ -201,7 +201,10 @@ export const Html5Engine = memo(function Html5Engine({
     const handleVisibilityChange = () => {
       if (document.hidden) persistCurrentTime(false);
     };
+    const handlePageHide = () => persistCurrentTime(false);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
 
     const store = usePlayerStore.getState();
     store.setAdapterReady(false);
@@ -348,7 +351,7 @@ export const Html5Engine = memo(function Html5Engine({
       },
     });
 
-    const autoSaveTimer = window.setInterval(() => persistCurrentTime(true), 15000);
+    const autoSaveTimer = window.setInterval(() => persistCurrentTime(true), 3000);
 
     return () => {
       queue.reset();
@@ -357,6 +360,8 @@ export const Html5Engine = memo(function Html5Engine({
         waitingTimerRef.current = null;
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       window.clearInterval(autoSaveTimer);
       persistCurrentTime(false);
       const latest = usePlayerStore.getState();

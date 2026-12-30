@@ -45,16 +45,19 @@ export function lane(
 
   return {
     fast,
+    deep,
     tokens: body.max_tokens ?? (deep ? 16384 : 8192),
     models,
   };
 }
 
+const RETRYABLE_LANE_STATUSES = new Set([400, 404, 410, 422, 429, 500, 502, 503, 504]);
+
 export async function requestLane(models: string[], call: (id: string) => Promise<Response>) {
-  let usedModel = models[0],
-    upstream = await call(usedModel);
+  let usedModel = models[0];
+  let upstream = await call(usedModel);
   for (const next of models.slice(1)) {
-    if (![400, 404, 410, 429, 503].includes(upstream.status)) break;
+    if (!RETRYABLE_LANE_STATUSES.has(upstream.status)) break;
     await upstream.body?.cancel();
     usedModel = next;
     upstream = await call(next);

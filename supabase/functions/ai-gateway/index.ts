@@ -117,7 +117,8 @@ Deno.serve(async (request) => {
   };
 
   const endpoint = 'https://integrate.api.nvidia.com/v1/chat/completions';
-  const makeCall = (msgs: Message[]) => (modelId: string) =>
+  const isThinkingModel = (id: string) => /nemotron|deepseek-r1|qwen3|qwq/i.test(id);
+  const makeCall = (msgs: Message[], disableThinking = !route.deep) => (modelId: string) =>
     fetch(endpoint, {
       method: 'POST',
       headers: { Authorization: `Bearer ${nvidiaApiKey}`, 'Content-Type': 'application/json' },
@@ -125,7 +126,7 @@ Deno.serve(async (request) => {
         ...payload,
         messages: msgs,
         model: modelId,
-        ...((!payload.stream || route.fast) && modelId.includes('nemotron')
+        ...(disableThinking && isThinkingModel(modelId)
           ? { chat_template_kwargs: { enable_thinking: false } }
           : {}),
       }),
@@ -134,12 +135,12 @@ Deno.serve(async (request) => {
   try {
     let { upstream, usedModel } = await requestLane(route.models, makeCall(messages));
 
-    // If a vision-bearing request fails with 400/404/410/422, seamlessly retry text-only
-    // so PDF AI Tutor & Study tools still answer using extracted text context.
-    if (!upstream.ok && hasVision && [400, 404, 410, 422].includes(upstream.status)) {
+    // If a vision-bearing request fails (including 4xx/5xx NIM content-safety screening outages),
+    // seamlessly retry text-only so PDF AI Tutor & Study tools still answer using extracted text context.
+    if (!upstream.ok && hasVision) {
       await upstream.body?.cancel();
       const textRoute = lane({ ...body, hasVision: false }, (key) => Deno.env.get(key));
-      const retry = await requestLane(textRoute.models, makeCall(stripImageParts(messages)));
+      const retry = await requestLane(textRoute.models, makeCall(stripImageParts(messages), !textRoute.deep));
       upstream = retry.upstream;
       usedModel = retry.usedModel;
     }

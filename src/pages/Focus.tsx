@@ -5,9 +5,12 @@ import { recordStudyEvent } from '@/lib/ecosystem/bridge';
 import {
   Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Film,
   Flame,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
   Shield,
@@ -19,14 +22,14 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
-  FOCUS_ARTIFACTS,
   FocusLivingArtifactVisual,
   FocusReceiptCard,
-  type FocusArtifactId,
   type FocusReceiptData,
 } from '@/components/focus/FocusLivingArtifacts';
+import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
+import { useEvents } from '@/lib/studyPulse';
 import { useLumiPresenceStore } from '@/stores/useLumiPresenceStore';
-import { WhisperQuote } from '@/components/quotes/WhisperQuote';
+import { useQuoteStore } from '@/stores/useQuoteStore';
 import { AppleDropdown, AppleSegmentedControl } from '@/components/ui/apple';
 import { AnimatePresence, motion } from 'motion/react';
 import { computeGlobalStreak, filterTasks, PRIORITY_META } from '@/lib/commandUtils';
@@ -61,15 +64,47 @@ import { playThemeSfx } from '@/theme/sfx';
 
 const PRESS_SPRING = { type: 'spring' as const, stiffness: 500, damping: 24, mass: 0.6 };
 
+type FocusFaceId = 'ring-lumi' | 'standby' | 'plant';
+
+const FOCUS_FACE_STORAGE_KEY = 'locus_focus_face_v1';
+
+const FOCUS_FACES: readonly { id: FocusFaceId; label: string }[] = [
+  { id: 'ring-lumi', label: 'Ring + Lumi' },
+  { id: 'standby', label: 'StandBy' },
+  { id: 'plant', label: 'Plant' },
+] as const;
+
+const FOCUS_FALLBACK_QUOTES: readonly [string, string][] = [
+  ['Deep work is the superpower of the focused mind.', 'Cal Newport'],
+  ['One clean block at a time beats ten distracted hours.', 'LOCUS'],
+  ['What I cannot create, I do not understand.', 'Richard Feynman'],
+  ['Small daily discipline compounds into mastery.', 'LOCUS'],
+  ['What stands in the way becomes the way.', 'Marcus Aurelius'],
+];
+
+function loadSavedFocusFace(): FocusFaceId {
+  if (typeof window === 'undefined') return 'ring-lumi';
+  try {
+    const raw = window.localStorage.getItem(FOCUS_FACE_STORAGE_KEY);
+    if (raw === 'ring-lumi' || raw === 'standby' || raw === 'plant') {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'ring-lumi';
+}
+
 /**
  * Atomic leaf timer bound strictly to timeLeftSec + mode + isRunning
  * so 1-second ticks never re-render the sound tray or task selector.
  */
-function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
+function FocusTimerStage({ face }: { face: FocusFaceId }) {
   const mode = usePomodoroStore((s) => s.mode);
   const customDurationMins = usePomodoroStore((s) => s.customDurationMins);
   const timeLeftSec = usePomodoroStore((s) => s.timeLeftSec);
   const isRunning = usePomodoroStore((s) => s.isRunning);
+  const batterySaverMode = useThemeStore((s) => s.batterySaverMode);
 
   const meta = getEffectiveModeMeta(mode, customDurationMins);
   const isStopwatch = Boolean(meta.isStopwatch);
@@ -79,7 +114,7 @@ function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
   const elapsedMinutes = isStopwatch
     ? Math.floor(timeLeftSec / 60)
     : Math.max(0, Math.floor((meta.durationSec - timeLeftSec) / 60));
-  const radius = 132;
+  const radius = 130;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - progress);
 
@@ -90,77 +125,184 @@ function FocusTimerStage({ artifact }: { artifact: FocusArtifactId }) {
       ? 'Paused'
       : 'Ready';
 
-  return (
-    <div className="focus-clock relative mx-auto flex h-[272px] w-[272px] flex-col items-center justify-center p-7 sm:h-[288px] sm:w-[288px]">
-      <svg
-        viewBox="-14 -14 308 308"
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full -rotate-90 overflow-visible"
+  // Face 2: Minimal StandBy Digits — pure OLED black in dark mode for ultra-low battery draw
+  if (face === 'standby') {
+    const pct = Math.round(progress * 100);
+    return (
+      <div
+        data-testid="focus-face-standby"
+        className="mx-auto flex w-[min(100%,340px)] flex-col items-center justify-center rounded-[28px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-7 py-9 text-center shadow-sm [[data-mode=extra-dark]_&]:border-white/10 [[data-mode=extra-dark]_&]:bg-black"
       >
-        <circle
-          cx="140"
-          cy="140"
-          r={radius}
-          fill="none"
-          stroke="var(--border-subtle)"
-          strokeWidth="3.5"
-        />
-        <circle
-          cx="140"
-          cy="140"
-          r={radius}
-          fill="none"
-          stroke="var(--accent-primary)"
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          className={cn(
-            'transition-[stroke-dashoffset] duration-500 ease-out',
-            isRunning &&
-              'drop-shadow-[0_0_14px_color-mix(in_srgb,var(--accent-primary)_55%,transparent)]',
-          )}
-        />
-      </svg>
-
-      <div className="relative z-10 flex flex-col items-center justify-center gap-1.5 text-center">
-        <div className="flex h-14 items-center justify-center overflow-hidden">
-          <div className="scale-90">
-            <FocusLivingArtifactVisual
-              artifact={artifact}
-              progress={progress}
-              elapsedMinutes={elapsedMinutes}
-              isRunning={isRunning}
-            />
-          </div>
-        </div>
-        <div className="text-xs font-medium text-[var(--text-muted)]">
-          {meta.label} · {isStopwatch ? 'Flowtime (Count Up)' : formatSmartDuration(meta.durationMins)}
+        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+          {meta.label} · {isStopwatch ? 'Flowtime' : formatSmartDuration(meta.durationMins)}
         </div>
         <div
           data-testid="focus-chronometer-display"
           className={cn(
-            'font-mono text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--text-primary)]',
-            timeLeftSec >= 3600 && 'text-3xl',
+            'mt-3 font-mono font-bold leading-none tracking-tight tabular-nums text-[var(--text-primary)] [[data-mode=extra-dark]_&]:text-white',
+            timeLeftSec >= 3600 ? 'text-5xl sm:text-6xl' : 'text-6xl sm:text-7xl',
           )}
         >
-          <motion.span
-            animate={isRunning ? { scale: [1, 1.015, 1] } : { scale: 1 }}
-            transition={
-              isRunning
-                ? { repeat: Infinity, duration: 3, ease: 'easeInOut' }
-                : {}
-            }
-            className="inline-block"
-          >
-            {formatClockTime(timeLeftSec)}
-          </motion.span>
+          {formatClockTime(timeLeftSec)}
+        </div>
+        <div className="mt-5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)] [[data-mode=extra-dark]_&]:bg-white/10">
+          <div
+            className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-500 ease-out"
+            style={{ width: `${Math.max(2, pct)}%` }}
+          />
         </div>
         <div
           data-testid="focus-status-label"
-          className="font-mono text-xs font-medium tabular-nums text-[var(--text-muted)]"
+          className="mt-3 flex items-center gap-2 font-mono text-xs font-medium tabular-nums text-[var(--text-muted)]"
         >
-          {statusText}
+          <span>{statusText}</span>
+          <span>·</span>
+          <span>{isStopwatch ? `${elapsedMinutes}m elapsed` : `${pct}%`}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Face 3: Plant Growth inside thicker progress ring
+  if (face === 'plant') {
+    const growthStage =
+      progress >= 0.85
+        ? 'Full Bloom'
+        : progress >= 0.5
+          ? 'Flourishing'
+          : progress >= 0.2
+            ? 'Sprouting'
+            : 'Seedling';
+    return (
+      <div
+        data-testid="focus-face-plant"
+        className="focus-clock relative mx-auto flex h-[284px] w-[284px] flex-col items-center justify-center p-7 sm:h-[304px] sm:w-[304px]"
+      >
+        <svg
+          viewBox="-14 -14 308 308"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90 overflow-visible"
+        >
+          <circle
+            cx="140"
+            cy="140"
+            r={radius}
+            fill="none"
+            stroke="var(--border-subtle)"
+            strokeWidth="6.5"
+          />
+          <circle
+            cx="140"
+            cy="140"
+            r={radius}
+            fill="none"
+            stroke="var(--accent-primary)"
+            strokeWidth="7.5"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            className={cn(
+              'transition-[stroke-dashoffset] duration-500 ease-out',
+              isRunning &&
+                !batterySaverMode &&
+                'drop-shadow-[0_0_12px_color-mix(in_srgb,var(--accent-primary)_48%,transparent)]',
+            )}
+          />
+        </svg>
+
+        <div className="relative z-10 flex flex-col items-center justify-center gap-1 text-center">
+          <div className="flex h-[74px] items-center justify-center overflow-visible">
+            <div className="scale-90">
+              <FocusLivingArtifactVisual
+                artifact="crystalline-bonsai"
+                progress={progress}
+                elapsedMinutes={elapsedMinutes}
+                isRunning={isRunning}
+              />
+            </div>
+          </div>
+          <div
+            data-testid="focus-chronometer-display"
+            className={cn(
+              'font-mono text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--text-primary)]',
+              timeLeftSec >= 3600 && 'text-3xl',
+            )}
+          >
+            {formatClockTime(timeLeftSec)}
+          </div>
+          <div
+            data-testid="focus-status-label"
+            className="mt-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-muted)]"
+          >
+            {growthStage} · {statusText}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Face 1 (Default): Ring + Lumi — Lumi floated cleanly ABOVE the ring so headphones/aura never clip
+  return (
+    <div
+      data-testid="focus-face-ring-lumi"
+      className="mx-auto flex flex-col items-center justify-center"
+    >
+      <div className="relative z-20 mb-2 flex items-center justify-center overflow-visible">
+        <LumiAvatarStage size="md" />
+      </div>
+
+      <div className="focus-clock relative mx-auto flex h-[268px] w-[268px] flex-col items-center justify-center p-7 sm:h-[292px] sm:w-[292px]">
+        <svg
+          viewBox="-14 -14 308 308"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90 overflow-visible"
+        >
+          <circle
+            cx="140"
+            cy="140"
+            r={radius}
+            fill="none"
+            stroke="var(--border-subtle)"
+            strokeWidth="6.5"
+          />
+          <circle
+            cx="140"
+            cy="140"
+            r={radius}
+            fill="none"
+            stroke="var(--accent-primary)"
+            strokeWidth="7.5"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            className={cn(
+              'transition-[stroke-dashoffset] duration-500 ease-out',
+              isRunning &&
+                !batterySaverMode &&
+                'drop-shadow-[0_0_14px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)]',
+            )}
+          />
+        </svg>
+
+        <div className="relative z-10 flex flex-col items-center justify-center gap-2 text-center">
+          <div className="text-xs font-medium text-[var(--text-muted)]">
+            {meta.label} · {isStopwatch ? 'Flowtime' : formatSmartDuration(meta.durationMins)}
+          </div>
+          <div
+            data-testid="focus-chronometer-display"
+            className={cn(
+              'font-mono text-5xl font-bold leading-none tracking-tight tabular-nums text-[var(--text-primary)]',
+              timeLeftSec >= 3600 && 'text-4xl',
+            )}
+          >
+            {formatClockTime(timeLeftSec)}
+          </div>
+          <div
+            data-testid="focus-status-label"
+            className="font-mono text-xs font-medium tabular-nums text-[var(--text-muted)]"
+          >
+            {statusText}
+          </div>
         </div>
       </div>
     </div>
@@ -214,8 +356,49 @@ export default function FocusPage() {
   const [takeawayOpen, setTakeawayOpen] = useState(false);
   const [takeawayDraft, setTakeawayDraft] = useState('');
   const [takeawaySaved, setTakeawaySaved] = useState(false);
-  const [artifact, setArtifact] = useState<FocusArtifactId>('crystalline-bonsai');
+  const [focusFace, setFocusFace] = useState<FocusFaceId>(() => loadSavedFocusFace());
+  const [customBarExpanded, setCustomBarExpanded] = useState(false);
+  const [quoteIdx, setQuoteIdx] = useState(0);
+  const [quoteHidden, setQuoteHidden] = useState(false);
   const [deepLockOn, setDeepLockOn] = useState(false);
+
+  const savedMantra = useEvents()?.find((e) => e.kind === 'quote');
+  const currentStoreQuote = useQuoteStore((s) => s.currentQuote);
+
+  const focusQuotes = useMemo(() => {
+    const list: [string, string][] = [];
+    if (savedMantra?.target) {
+      list.push([
+        savedMantra.target,
+        savedMantra.target === savedMantra.title ? 'My mantra' : 'Pinned',
+      ]);
+    } else if (savedMantra?.title) {
+      list.push([savedMantra.title, 'My mantra']);
+    }
+    if (currentStoreQuote?.text) {
+      const already = list.some((q) => q[0] === currentStoreQuote.text);
+      if (!already) {
+        list.push([currentStoreQuote.text, currentStoreQuote.author || 'Study note']);
+      }
+    }
+    for (const q of FOCUS_FALLBACK_QUOTES) {
+      if (!list.some((existing) => existing[0] === q[0])) {
+        list.push([q[0], q[1]]);
+      }
+    }
+    return list;
+  }, [savedMantra, currentStoreQuote]);
+
+  const activeFocusQuote = focusQuotes[quoteIdx % focusQuotes.length] ?? FOCUS_FALLBACK_QUOTES[0];
+
+  const handleSelectFocusFace = (nextFace: FocusFaceId) => {
+    setFocusFace(nextFace);
+    try {
+      window.localStorage.setItem(FOCUS_FACE_STORAGE_KEY, nextFace);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [shieldBanner, setShieldBanner] = useState<string | null>(null);
   const [flowBreaksCount, setFlowBreaksCount] = useState(0);
   const [receipt, setReceipt] = useState<FocusReceiptData | null>(null);
@@ -456,21 +639,27 @@ export default function FocusPage() {
         aria-label="Focus timer"
         className="mt-3 flex flex-col items-center py-2 sm:py-3"
       >
-        {/* Artifact Switcher + 4 Friction-Busting Mode Quick Actions */}
+        {/* Switchable Focus Faces Pill (Ring + Lumi / StandBy / Plant) + Quick Actions */}
         <div
           onClick={(e) => e.stopPropagation()}
           className={cn('mb-2.5 flex flex-wrap items-center justify-center gap-2', fadeClass)}
         >
-          <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-glass)] p-0.5">
-            {FOCUS_ARTIFACTS.map((item) => (
+          <div
+            role="tablist"
+            aria-label="Focus timer face"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-glass)] p-0.5"
+          >
+            {FOCUS_FACES.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                data-testid={`focus-artifact-${item.id}`}
-                onClick={() => setArtifact(item.id)}
+                role="tab"
+                aria-selected={focusFace === item.id}
+                data-testid={`focus-face-tab-${item.id}`}
+                onClick={() => handleSelectFocusFace(item.id)}
                 className={cn(
                   'rounded-full px-2.5 py-1 text-[11px] font-medium transition',
-                  artifact === item.id
+                  focusFace === item.id
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-semibold'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
                 )}
@@ -632,64 +821,91 @@ export default function FocusPage() {
           />
         </div>
 
-        {/* Custom User Timer (1–240 min) — glass ring, better input, Set as FlowButton */}
-        <form
-          onSubmit={handleApplyCustomTimer}
-          onClick={(e) => e.stopPropagation()}
-          className={cn(
-            'mt-2.5 inline-flex items-center gap-2 rounded-full border px-3 py-1 ring-1 ring-transparent transition',
-            mode === 'custom'
-              ? cn(
-                  'border-[var(--accent-border)] bg-[var(--accent-soft)]',
-                  'focus-within:ring-[var(--accent-primary)]/50 focus-within:bg-[var(--accent-soft)]/90',
-                )
-              : cn(
-                  'border-[var(--border-subtle)] bg-[var(--bg-glass)]',
-                  'hover:border-[var(--border-strong)] hover:bg-[var(--bg-glass)]/90',
-                ),
-            fadeClass,
-          )}
-        >
-          <label
-            htmlFor="focus-custom-timer-input"
+        {/* Custom User Timer (1–240 min) — auto-collapses into a compact '1h · Edit' chip while running */}
+        {isRunning && !customBarExpanded ? (
+          <button
+            type="button"
+            data-testid="focus-custom-timer-collapsed-chip"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCustomBarExpanded(true);
+            }}
             className={cn(
-              'text-xs font-medium',
+              'mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-glass)] px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]',
+              fadeClass,
+            )}
+          >
+            <span className="font-mono tabular-nums">
+              {formatSmartDuration(getEffectiveModeMeta(mode, customDurationMins).durationMins)}
+            </span>
+            <span className="opacity-45">·</span>
+            <span className="inline-flex items-center gap-1 text-[var(--accent-primary)]">
+              <Pencil className="h-3 w-3" aria-hidden="true" />
+              Edit
+            </span>
+          </button>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              handleApplyCustomTimer(e);
+              setCustomBarExpanded(false);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              'mt-2.5 inline-flex items-center gap-2 rounded-full border px-3 py-1 ring-1 ring-transparent transition',
               mode === 'custom'
-                ? 'text-[var(--accent-primary)]'
-                : 'text-[var(--text-muted)]',
+                ? cn(
+                    'border-[var(--accent-border)] bg-[var(--accent-soft)]',
+                    'focus-within:ring-[var(--accent-primary)]/50 focus-within:bg-[var(--accent-soft)]/90',
+                  )
+                : cn(
+                    'border-[var(--border-subtle)] bg-[var(--bg-glass)]',
+                    'hover:border-[var(--border-strong)] hover:bg-[var(--bg-glass)]/90',
+                  ),
+              fadeClass,
             )}
           >
-            Custom
-          </label>
-          <input
-            id="focus-custom-timer-input"
-            data-testid="focus-custom-timer-input"
-            type="number"
-            min={MIN_CUSTOM_TIMER_MINS}
-            max={MAX_CUSTOM_TIMER_MINS}
-            value={customDraft}
-            onChange={(e) => setCustomDraft(e.target.value)}
-            aria-label="Custom timer minutes (1 to 240)"
-            className={cn(
-              'h-7 w-14 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-center font-mono text-xs text-[var(--text-primary)] tabular-nums focus:border-[var(--accent-primary)] focus:outline-none ring-1 ring-transparent focus:ring-[var(--accent-primary)]/60',
-              '[&::-webkit-outer-spin-button]:appearance-none',
-              '[&::-webkit-inner-spin-button]:appearance-none',
-            )}
-          />
-          <span className="text-xs text-[var(--text-muted)]">min</span>
-          <FlowButton
-            type="submit"
-            data-testid="focus-custom-timer-set-btn"
-            variant="accent"
-            size="sm"
-          >
-            Set
-          </FlowButton>
-        </form>
+            <label
+              htmlFor="focus-custom-timer-input"
+              className={cn(
+                'text-xs font-medium',
+                mode === 'custom'
+                  ? 'text-[var(--accent-primary)]'
+                  : 'text-[var(--text-muted)]',
+              )}
+            >
+              Custom
+            </label>
+            <input
+              id="focus-custom-timer-input"
+              data-testid="focus-custom-timer-input"
+              type="number"
+              min={MIN_CUSTOM_TIMER_MINS}
+              max={MAX_CUSTOM_TIMER_MINS}
+              value={customDraft}
+              onChange={(e) => setCustomDraft(e.target.value)}
+              aria-label="Custom timer minutes (1 to 240)"
+              className={cn(
+                'h-7 w-14 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-center font-mono text-xs text-[var(--text-primary)] tabular-nums focus:border-[var(--accent-primary)] focus:outline-none ring-1 ring-transparent focus:ring-[var(--accent-primary)]/60',
+                '[&::-webkit-outer-spin-button]:appearance-none',
+                '[&::-webkit-inner-spin-button]:appearance-none',
+              )}
+            />
+            <span className="text-xs text-[var(--text-muted)]">min</span>
+            <FlowButton
+              type="submit"
+              data-testid="focus-custom-timer-set-btn"
+              variant="accent"
+              size="sm"
+            >
+              Set
+            </FlowButton>
+          </form>
+        )}
 
         {/* Centerpiece Timer */}
-        <div className="my-4 sm:my-5">
-          <FocusTimerStage artifact={artifact} />
+        <div className="my-4 sm:my-5 w-full">
+          <FocusTimerStage face={focusFace} />
         </div>
 
         {/* Single Clean Start/Pause Pill + Subtle Secondary Actions */}
@@ -792,6 +1008,49 @@ export default function FocusPage() {
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             </FlowButton>
           </div>
+        </div>
+
+        {/* Clearly visible 1–2 line pinned quote/mantra right below controls (tap to cycle or hide) */}
+        <div
+          data-testid="focus-mantra-strip"
+          onClick={(e) => e.stopPropagation()}
+          className="mt-4 flex max-w-md flex-col items-center text-center"
+        >
+          {quoteHidden ? (
+            <button
+              type="button"
+              onClick={() => setQuoteHidden(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+            >
+              <Eye className="h-3 w-3" aria-hidden="true" />
+              <span>Show mantra</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-2 text-center">
+              <button
+                type="button"
+                onClick={() => setQuoteIdx((i) => i + 1)}
+                title="Tap for next mantra"
+                className="min-w-0 text-center outline-none"
+              >
+                <p className="line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  “{activeFocusQuote[0]}”{' '}
+                  <span className="whitespace-nowrap text-[11px] text-[var(--text-muted)]">
+                    — {activeFocusQuote[1]}
+                  </span>
+                </p>
+              </button>
+              <button
+                type="button"
+                aria-label="Hide mantra"
+                title="Hide mantra"
+                onClick={() => setQuoteHidden(true)}
+                className="shrink-0 rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-pill-track)] hover:text-[var(--text-primary)]"
+              >
+                <EyeOff className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Post-Completion Momentum Pill & Ignition Roll-over */}
@@ -925,12 +1184,6 @@ export default function FocusPage() {
             </div>
           ) : null}
         </AnimatePresence>
-
-        <WhisperQuote
-          variant="focus"
-          hidden={isRunning && !getEffectiveModeMeta(mode, customDurationMins).isBreak}
-          className="mt-5"
-        />
       </section>
 
       {/* Quiet Secondary Tray: Target Task + Soundscapes (fades while running) */}

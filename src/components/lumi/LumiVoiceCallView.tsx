@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Mic, MicOff, PhoneOff, RotateCcw, SlidersHorizontal, Volume2, XCircle } from 'lucide-react';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import type { ActionFeedStep } from '@/lib/lumi/actionRegistry';
-import { isBrowserSpeechRecognitionAvailable } from '@/lib/lumi/voiceEngine';
+import {
+  isBrowserSpeechRecognitionAvailable,
+  transcribeWithSarvam,
+} from '@/lib/lumi/voiceEngine';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import {
@@ -31,6 +34,23 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     webkitSpeechRecognition?: SpeechRecognitionCtor;
   };
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+function pickUniversalRecorderMime(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4;codecs=mp4a.40.2',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return '';
 }
 
 function isLikelySelfEcho(heard: string, activeCaption: string): boolean {
@@ -69,6 +89,8 @@ export function LumiVoiceCallView(props: {
   const [micActive, setMicActive] = useState(false);
   const [needsTapToStart, setNeedsTapToStart] = useState(false);
   const [hearingSpeech, setHearingSpeech] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [forceUniversalStt, setForceUniversalStt] = useState(false);
   const [livekitNotice, setLivekitNotice] = useState('');
   const [error, setError] = useState('');
   const [muted, setMuted] = useState(false);
@@ -80,6 +102,7 @@ export function LumiVoiceCallView(props: {
   const srSilenceTimerRef = useRef(0);
   const srRestartTimerRef = useRef(0);
   const srTranscriptRef = useRef('');
+  const fallbackCleanupRef = useRef<(() => void) | null>(null);
   const disposedRef = useRef(false);
 
   const rawPause = Math.min(Math.max(p.pause || 700, 600), 1200);
@@ -114,6 +137,16 @@ export function LumiVoiceCallView(props: {
     window.clearTimeout(srRestartTimerRef.current);
     setMicActive(false);
     setHearingSpeech(false);
+    setTranscribing(false);
+
+    if (fallbackCleanupRef.current) {
+      try {
+        fallbackCleanupRef.current();
+      } catch {
+        // ignore
+      }
+      fallbackCleanupRef.current = null;
+    }
 
     if (recognitionRef.current) {
       try {
@@ -169,7 +202,9 @@ export function LumiVoiceCallView(props: {
     };
   }, [activeEngine, p]);
 
-  // Manage Browser SpeechRecognition (instant, zero-WASM, auto-restart + self-echo guard)
+  // Universal All-Browser Voice STT:
+  // Tier 1: Native SpeechRecognition / webkitSpeechRecognition (Chrome/Edge/Safari)
+  // Tier 2: W3C MediaRecorder + RMS silence endpointing -> stt-proxy (Firefox/Brave/WebViews/fallback)
   useEffect(() => {
     disposedRef.current = false;
     if (!shouldListen) {
@@ -181,10 +216,173 @@ export function LumiVoiceCallView(props: {
     let permissionDenied = false;
     setError('');
 
-    const Ctor = getSpeechRecognitionCtor();
+    const startUniversalMediaRecorder = () => {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof MediaRecorder === 'undefined'
+      ) {
+        setError('Microphone recording is unavailable in this browser.');
+        return;
+      }
+
+      let stopped = false;
+      let stream: MediaStream | null = null;
+      let audioCtx: AudioContext | null = null;
+      let recorder: MediaRecorder | null = null;
+      let rafId = 0;
+      let maxClipTimer = 0;
+      const abortCtrl = new AbortController();
+      let chunks: BlobPart[] = [];
+      let speechStartedAt = 0;
+      let lastVoiceAt = 0;
+
+      const cleanupFallback = () => {
+        stopped = true;
+        window.clearTimeout(maxClipTimer);
+        cancelAnimationFrame(rafId);
+        abortCtrl.abort();
+        if (recorder && recorder.state !== 'inactive') {
+          try {
+            recorder.ondataavailable = null;
+            recorder.onstop = null;
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+        }
+        stream?.getTracks().forEach((t) => t.stop());
+        void audioCtx?.close();
+      };
+
+      fallbackCleanupRef.current = cleanupFallback;
+
+      const langKey: 'en' | 'hi' | 'kn' =
+        p.voiceLanguage === 'hi' || p.voiceLanguage === 'kn' ? p.voiceLanguage : 'en';
+
+      void navigator.mediaDevices
+        .getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+        .then((mediaStream) => {
+          if (stopped || cancelled || disposedRef.current) {
+            mediaStream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          stream = mediaStream;
+          audioCtx = new AudioContext();
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 1024;
+          audioCtx.createMediaStreamSource(mediaStream).connect(analyser);
+          const samples = new Float32Array(analyser.fftSize);
+          const mimeType = pickUniversalRecorderMime();
+          setMicActive(true);
+
+          const beginUtteranceCapture = () => {
+            if (stopped || cancelled || disposedRef.current || !stream) return;
+            chunks = [];
+            speechStartedAt = 0;
+            lastVoiceAt = 0;
+            const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+            recorder = rec;
+
+            rec.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+            };
+
+            rec.onstop = () => {
+              window.clearTimeout(maxClipTimer);
+              setHearingSpeech(false);
+              if (stopped || cancelled || disposedRef.current) return;
+              const blob = new Blob(chunks, {
+                type: mimeType || rec.mimeType || 'audio/webm',
+              });
+              if (blob.size < 1200 || speechStartedAt === 0) {
+                if (shouldListenRef.current) beginUtteranceCapture();
+                return;
+              }
+              setTranscribing(true);
+              void transcribeWithSarvam(blob, langKey, abortCtrl.signal).then((res) => {
+                if (stopped || cancelled || disposedRef.current) return;
+                setTranscribing(false);
+                if (res.ok && res.transcript) {
+                  if (
+                    latest.current.state === 'speaking' &&
+                    isLikelySelfEcho(res.transcript, latest.current.caption)
+                  ) {
+                    if (shouldListenRef.current) beginUtteranceCapture();
+                    return;
+                  }
+                  setPartial(res.transcript);
+                  latest.current.send(res.transcript);
+                } else {
+                  if (res.error) setError(res.error);
+                  if (shouldListenRef.current) {
+                    window.setTimeout(() => beginUtteranceCapture(), 400);
+                  }
+                }
+              });
+            };
+
+            rec.start(250);
+            maxClipTimer = window.setTimeout(() => {
+              if (rec.state === 'recording') rec.stop();
+            }, 14_000);
+          };
+
+          beginUtteranceCapture();
+
+          const monitorRms = () => {
+            if (stopped || cancelled || disposedRef.current) return;
+            analyser.getFloatTimeDomainData(samples);
+            let sumSq = 0;
+            for (let i = 0; i < samples.length; i += 1) {
+              const v = samples[i] ?? 0;
+              sumSq += v * v;
+            }
+            const rms = Math.sqrt(sumSq / samples.length);
+            const now = performance.now();
+            if (rms > 0.022) {
+              if (speechStartedAt === 0) {
+                speechStartedAt = now;
+                setHearingSpeech(true);
+                if (latest.current.state === 'speaking') {
+                  latest.current.interrupt();
+                }
+              }
+              lastVoiceAt = now;
+            } else if (
+              speechStartedAt > 0 &&
+              now - lastVoiceAt >= pauseMsRef.current &&
+              recorder &&
+              recorder.state === 'recording'
+            ) {
+              recorder.stop();
+            }
+            rafId = requestAnimationFrame(monitorRms);
+          };
+          rafId = requestAnimationFrame(monitorRms);
+        })
+        .catch((err) => {
+          if (stopped || cancelled) return;
+          const name = err instanceof Error ? err.name : '';
+          if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+            setError('Microphone permission denied. Allow mic access in your browser.');
+            setNeedsTapToStart(true);
+          } else {
+            setError('Could not access microphone.');
+          }
+          setMicActive(false);
+        });
+    };
+
+    const Ctor = forceUniversalStt ? null : getSpeechRecognitionCtor();
     if (!Ctor) {
-      setError('Speech recognition is not supported in this browser. Try Chrome or Edge.');
-      return;
+      startUniversalMediaRecorder();
+      return () => {
+        cancelled = true;
+        releaseAllMicHardware();
+      };
     }
 
     const startRecognition = () => {
@@ -192,7 +390,7 @@ export function LumiVoiceCallView(props: {
         return;
       }
       const sr = new Ctor();
-      sr.lang = 'en-IN';
+      sr.lang = p.voiceLanguage === 'hi' ? 'hi-IN' : p.voiceLanguage === 'kn' ? 'kn-IN' : 'en-IN';
       sr.interimResults = true;
       sr.continuous = true;
       srTranscriptRef.current = '';
@@ -238,10 +436,17 @@ export function LumiVoiceCallView(props: {
       };
 
       sr.onerror = (ev) => {
-        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        if (ev.error === 'not-allowed') {
           permissionDenied = true;
           setError('Microphone permission denied. Allow mic access in your browser.');
           setNeedsTapToStart(true);
+        } else if (
+          ev.error === 'service-not-allowed' ||
+          ev.error === 'network' ||
+          ev.error === 'language-not-supported'
+        ) {
+          // Brave / restricted WebViews block Google Web Speech — auto-upgrade to Universal MediaRecorder STT
+          setForceUniversalStt(true);
         } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
           setError(`Speech recognition error: ${ev.error}`);
         }
@@ -277,7 +482,7 @@ export function LumiVoiceCallView(props: {
       cancelled = true;
       releaseAllMicHardware();
     };
-  }, [effectivePauseMs, releaseAllMicHardware, shouldListen]);
+  }, [effectivePauseMs, forceUniversalStt, p.voiceLanguage, releaseAllMicHardware, shouldListen]);
 
   useEffect(() => {
     return () => {
@@ -293,21 +498,27 @@ export function LumiVoiceCallView(props: {
         ? 'ai_speaking'
         : undefined;
 
+  const usingUniversalFallback = !browserSrSupported || forceUniversalStt;
+
   const statusText = error
     ? error
-    : props.state === 'thinking' || props.state === 'acting'
-      ? 'Thinking…'
-      : props.state === 'speaking'
-        ? 'Speaking · tap orb or speak to interrupt'
-        : muted
-          ? 'Muted'
-          : needsTapToStart
-            ? 'Tap Start Listening to enable mic'
-            : hearingSpeech
-              ? 'Hearing you…'
-              : micActive
-                ? 'Listening…'
-                : 'Tap orb to listen';
+    : transcribing
+      ? 'Transcribing…'
+      : props.state === 'thinking' || props.state === 'acting'
+        ? 'Thinking…'
+        : props.state === 'speaking'
+          ? 'Speaking · tap orb or speak to interrupt'
+          : muted
+            ? 'Muted'
+            : needsTapToStart
+              ? 'Tap Start Listening to enable mic'
+              : hearingSpeech
+                ? 'Hearing you…'
+                : micActive
+                  ? usingUniversalFallback
+                    ? 'Listening (Universal Mic)…'
+                    : 'Listening…'
+                  : 'Tap orb to listen';
 
   const handleOrbTap = () => {
     if (props.state === 'speaking') {

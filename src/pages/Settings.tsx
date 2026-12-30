@@ -280,6 +280,7 @@ export function SettingsPage() {
   const use3dIcons = useThemeStore((s) => s.use3dIcons);
   const dailyGoalMins = useThemeStore((s) => s.dailyGoalMins);
   const motionMode = useThemeStore((s) => s.motionMode);
+  const batterySaverMode = useThemeStore((s) => s.batterySaverMode);
   const wallpaperUrl = useThemeStore((s) => s.wallpaperUrl);
   const wallpaperBlur = useThemeStore((s) => s.wallpaperBlur);
   const wallpaperDim = useThemeStore((s) => s.wallpaperDim);
@@ -300,6 +301,7 @@ export function SettingsPage() {
   const setUse3dIcons = useThemeStore((s) => s.setUse3dIcons);
   const setDailyGoalMins = useThemeStore((s) => s.setDailyGoalMins);
   const setMotionMode = useThemeStore((s) => s.setMotionMode);
+  const setBatterySaverMode = useThemeStore((s) => s.setBatterySaverMode);
   const setWallpaper = useThemeStore((s) => s.setWallpaper);
   const transitionOverrideBlobs = useThemeStore(
     (s) => s.transitionOverrideBlobs,
@@ -1204,15 +1206,24 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
                             </button>
 
                             <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                              <Link
+                                to="/themes/create"
+                                search={{ edit: custom.id }}
+                                data-testid={`edit-custom-theme-${custom.id}`}
+                                aria-label={`Edit ${custom.name}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-locus-xs border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                              >
+                                <span>Edit</span>
+                              </Link>
                               <button
                                 type="button"
-                                aria-label={`Export ${custom.name} zip`}
+                                aria-label={`Export ${custom.name} bundle`}
                                 onClick={() => {
                                   void exportCustomThemeZip(custom).then(
                                     (zipBlob) => {
                                       triggerBlobDownload(
                                         zipBlob,
-                                        `${slugifyThemeFilename(custom.name)}-locus-theme.zip`,
+                                        `${slugifyThemeFilename(custom.name)}.locus-theme`,
                                       );
                                     },
                                   );
@@ -1531,6 +1542,15 @@ useState<SettingsSectionId>(location.hash==='#local-ai'?'study-sync':'appearance
                   </h2>
 
                   <div className="mt-5 space-y-4">
+                    <ToggleSwitch
+                      testId="toggle-battery-saver"
+                      label="Battery Saver / Cool Mode"
+                      description="Disables glass blur, glow rims, and ambient video blur, caps PDF rendering to 1× DPR, and turns on Video Data Saver to keep phones cool."
+                      checked={batterySaverMode}
+                      onChange={setBatterySaverMode}
+                      ariaLabel="Toggle Battery Saver Cool Mode"
+                    />
+
                     <ToggleSwitch
                       testId="toggle-3d-icons"
                       label="3D Theme Icons"

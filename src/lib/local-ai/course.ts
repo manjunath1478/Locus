@@ -100,27 +100,64 @@ export async function sources(urls: string, topic: string, pdf: File | null, _mi
       if (isPersonalizedYouTubeMixId(parsed.playlistId)) {
         throw Error('YOUTUBE_MIX_UNSUPPORTED:' + parsed.playlistId);
       }
-      const videos = await fetchPlaylist(parsed.playlistId);
-      for(let i=0;i<videos.length;i+=5){
-        const group=await Promise.all(videos.slice(i,i+5).map(async v=>{
-          const meta=await fetchVideoMeta(v.youtubeId);
-          if(!meta.durationSec)throw Error('Missing duration for '+v.title);
-          return {...lesson(v.title,meta.durationSec),youtubeId:v.youtubeId};
-        }));
-        result.push(...group);
+      // Prefer the dedicated youtube-playlist Edge Function (1 call with real batched durations).
+      let playlistVideos: Array<{ youtubeId: string; title: string; durationSec: number }> = [];
+      if (isSupabaseConfigured) {
+        const edgeRes = await supabase.functions
+          .invoke('youtube-playlist', { body: { urlOrId: parsed.playlistId }, timeout: 20000 })
+          .catch(() => null);
+        const rows = (edgeRes?.data as { videos?: Array<{ youtubeId?: string; title?: string; durationSec?: number }> } | null)?.videos;
+        if (Array.isArray(rows) && rows.length > 0) {
+          playlistVideos = rows
+            .filter((v): v is { youtubeId: string; title?: string; durationSec?: number } => typeof v.youtubeId === 'string' && v.youtubeId.length === 11)
+            .map((v, idx) => ({
+              youtubeId: v.youtubeId,
+              title: v.title?.trim() || `Lecture ${idx + 1}`,
+              durationSec: Number.isFinite(v.durationSec) && (v.durationSec ?? 0) > 0 ? Math.round(v.durationSec!) : 0,
+            }));
+        }
       }
-    }else if(parsed.videoId){
+      if (playlistVideos.length === 0) {
+        const fallbackRows = await fetchPlaylist(parsed.playlistId);
+        playlistVideos = fallbackRows.map((v) => ({
+          youtubeId: v.youtubeId,
+          title: v.title,
+          durationSec: 0,
+        }));
+      }
+      // Only fetch individual durations for small playlists where durations are still 0; never throw on missing durations.
+      const missingCount = playlistVideos.filter((v) => v.durationSec <= 0).length;
+      if (missingCount > 0 && playlistVideos.length <= 25) {
+        for (let i = 0; i < playlistVideos.length; i += 5) {
+          await Promise.all(
+            playlistVideos.slice(i, i + 5).map(async (v) => {
+              if (v.durationSec > 0) return;
+              const meta = await fetchVideoMeta(v.youtubeId).catch(() => null);
+              if (meta?.durationSec && meta.durationSec > 0) v.durationSec = meta.durationSec;
+            }),
+          );
+        }
+      }
+      for (const v of playlistVideos) {
+        result.push({ ...lesson(v.title, v.durationSec > 0 ? v.durationSec : 1200), youtubeId: v.youtubeId });
+      }
+    } else if (parsed.videoId) {
       const videoId = parsed.videoId;
-      // The deployed video-meta endpoint includes duration and chapters but no title.
       const [meta, details] = await Promise.all([
-        fetchVideoMeta(videoId),
+        fetchVideoMeta(videoId).catch(() => null),
         isSupabaseConfigured
-          ? supabase.functions.invoke('youtube-playlist', { body: { urlOrId }, timeout: 8000 }).catch(() => null)
+          ? supabase.functions.invoke('youtube-playlist', { body: { urlOrId }, timeout: 10000 }).catch(() => null)
           : null,
       ]);
-      if (!meta.durationSec) throw Error('Video duration unavailable.');
-      const title = details?.data?.videos?.find((v: { youtubeId: string }) => v.youtubeId === videoId)?.title;
-      result.push({ ...lesson(title || 'YouTube video ' + videoId, meta.durationSec), youtubeId: videoId });
+      const edgeVideo = (details?.data as { videos?: Array<{ youtubeId: string; title?: string; durationSec?: number }> } | null)?.videos?.find(
+        (v) => v.youtubeId === videoId,
+      );
+      const dur =
+        (meta?.durationSec && meta.durationSec > 0 ? meta.durationSec : 0) ||
+        (edgeVideo?.durationSec && edgeVideo.durationSec > 0 ? edgeVideo.durationSec : 0) ||
+        1200;
+      const title = edgeVideo?.title || (meta as { title?: string } | null)?.title || 'YouTube video ' + videoId;
+      result.push({ ...lesson(title, dur), youtubeId: videoId });
     }
   }
   let syllabus = '';
@@ -555,7 +592,7 @@ export async function architectCourseWithAi(
   signal?: AbortSignal,
 ): Promise<CourseArchitectOutput> {
   const t0 = performance.now();
-  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 25_000);
+  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 45_000);
   const fallbackCourse = () => blueprint(draft);
 
   const payload = {
@@ -565,6 +602,7 @@ export async function architectCourseWithAi(
     deadline: draft.deadline,
     finalIndex: draft.lessons.length - 1,
   };
+  const maxTitleChars = draft.lessons.length > 150 ? 36 : 56;
 
   try {
     const res = await runStructuredTaskWithMeta<{
@@ -572,10 +610,10 @@ export async function architectCourseWithAi(
       rationale: string;
     }>({
       taskName: 'AI Course Architect',
-      mode: 'fast',
+      mode: 'standard',
       signal: timedSignal,
       singleAttempt: false,
-      maxTokens: 1400,
+      maxTokens: 2400,
       temperature: 0,
       dna: draft.dna,
       systemPrompt: COURSE_ARCHITECT_PROMPT,
@@ -590,7 +628,7 @@ export async function architectCourseWithAi(
               l.title
                 .replace(/\s+/g, ' ')
                 .split(/\s+\|\s+/)[0]
-                .slice(0, 60),
+                .slice(0, maxTitleChars),
           )
           .join('\n') +
         '\nEnd at ' +
@@ -612,15 +650,29 @@ export async function architectCourseWithAi(
             recallPrompts?: string[];
           }>;
         };
-        if (Array.isArray(raw.rows)) {
+        const total = draft.lessons.length;
+        if (Array.isArray(raw.rows) && raw.rows.length > 0) {
           let start = 0;
-          raw.modules = raw.rows.map(
-            ([last, title, prerequisites, estimatedHours, objective, summary]) => {
-              const range = [start, last];
-              start = last + 1;
-              return { range, title, prerequisites, estimatedHours, objective, summary };
-            },
-          );
+          const built: NonNullable<typeof raw.modules> = [];
+          for (let rIdx = 0; rIdx < raw.rows.length; rIdx++) {
+            const row = raw.rows[rIdx];
+            if (!Array.isArray(row) || start >= total) continue;
+            const [rawLast, title, prerequisites, estimatedHours, objective, summary] = row;
+            const isFinalRow = rIdx === raw.rows.length - 1;
+            const clampedLast = isFinalRow
+              ? total - 1
+              : Math.min(total - 1, Math.max(start, Math.floor(Number(rawLast) || start)));
+            built.push({
+              range: [start, clampedLast],
+              title: typeof title === 'string' && title.trim() ? title.trim() : `Module ${built.length + 1}`,
+              prerequisites: Array.isArray(prerequisites) ? prerequisites : [],
+              estimatedHours: Number(estimatedHours) || 1,
+              objective: typeof objective === 'string' ? objective : '',
+              summary: typeof summary === 'string' ? summary : '',
+            });
+            start = clampedLast + 1;
+          }
+          raw.modules = built;
         }
         if (!Array.isArray(raw.modules) || !raw.modules.length) {
           throw Error('Expected non-empty modules array');
@@ -630,12 +682,12 @@ export async function architectCourseWithAi(
         const builtModules: BatchModule[] = [];
         const updatedLessons = new Map<string, Lesson>();
 
-        raw.modules.forEach((mod, idx) => {
-          const indices = moduleIndices(mod, draft.lessons.length);
-          const ids = indices.map((i) => draft.lessons[i].id);
-          if (!mod.title?.trim() || ids.some((id) => assigned.has(id)))
-            throw Error('Invalid module');
+        raw.modules.forEach((mod) => {
+          const indices = moduleIndices(mod, total);
+          const ids = indices.map((i) => draft.lessons[i].id).filter((id) => !assigned.has(id));
+          if (!ids.length) return;
           const modId = crypto.randomUUID();
+          const modTitle = mod.title?.trim() || `Module ${builtModules.length + 1}`;
           ids.forEach((id) => {
             assigned.add(id);
             const orig = byId.get(id)!;
@@ -645,12 +697,12 @@ export async function architectCourseWithAi(
             updatedLessons.set(id, {
               ...orig,
               title: cleanTitle || orig.title,
-              phase: mod.title?.trim() || `Module ${idx + 1}`,
+              phase: modTitle,
             });
           });
           builtModules.push({
             id: modId,
-            title: mod.title?.trim() || `Module ${idx + 1}`,
+            title: modTitle,
             objective: mod.objective?.trim(),
             summary: [
               mod.summary?.trim(),
@@ -667,7 +719,17 @@ export async function architectCourseWithAi(
         });
 
         if (!builtModules.length) throw Error('No valid modules mapped');
-        if (assigned.size !== draft.lessons.length) throw Error('Incomplete mapping');
+        // Auto-heal any unassigned trailing/gap lessons into the final module instead of dropping to rules.
+        const leftoverIds = draft.lessons.map((l) => l.id).filter((id) => !assigned.has(id));
+        if (leftoverIds.length > 0) {
+          const lastMod = builtModules[builtModules.length - 1];
+          for (const id of leftoverIds) {
+            assigned.add(id);
+            lastMod.videoIds.push(id);
+            const orig = byId.get(id)!;
+            updatedLessons.set(id, { ...orig, phase: lastMod.title });
+          }
+        }
         // Map prerequisite indices safely
         raw.modules.forEach((mod, idx) => {
           const target = builtModules[idx];
@@ -727,7 +789,7 @@ export async function architectCourseWithAi(
     };
   } catch (error) {
     if (signal?.aborted) throw error;
-    const reason = timedSignal.aborted ? 'NVIDIA AI timed out after 25 seconds' : 'NVIDIA AI gateway unavailable';
+    const reason = timedSignal.aborted ? 'NVIDIA AI timed out after 45 seconds' : 'NVIDIA AI gateway unavailable';
     return {
       course: fallbackCourse(),
       rationale: reason,
@@ -752,7 +814,7 @@ export async function buildCourseFromSyllabusWithAi(
   signal?: AbortSignal,
 ): Promise<CourseArchitectOutput & { practiceTasks: string[] }> {
   const t0 = performance.now();
-  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 25_000);
+  const { signal: timedSignal, cleanup } = withTimeoutSignal(signal, 45_000);
 
   const deterministicFallback = () => {
     const lines = syllabusText
@@ -776,10 +838,10 @@ export async function buildCourseFromSyllabusWithAi(
       practiceTasks: string[];
     }>({
       taskName: 'AI Syllabus Architect',
-      mode: 'fast',
+      mode: 'standard',
       signal: timedSignal,
       singleAttempt: false,
-      maxTokens: 2200,
+      maxTokens: 3000,
       dna: base.dna,
       systemPrompt: SYLLABUS_TO_COURSE_PROMPT,
       userPrompt: JSON.stringify({

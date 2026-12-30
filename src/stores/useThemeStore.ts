@@ -33,6 +33,7 @@ import {
   type RadiusPresetId,
 } from '@/lib/themeGeometry';
 import { safeJsonParse } from '@/lib/utils';
+import { usePlayerSettingsStore } from '@/stores/playerSettingsStore';
 import type { ThemeIconFileName } from '@/theme/iconRegistry';
 import { runIrisTransition, type IrisOrigin } from '@/theme/motion';
 import { setActiveCustomRitualCopy } from '@/theme/ritualCopy';
@@ -65,6 +66,7 @@ interface PersistedThemePrefs {
   use3dIcons: boolean;
   dailyGoalMins: number;
   motionMode: MotionMode;
+  batterySaverMode: boolean;
   wallpaperUrl: string | null;
   wallpaperBlur: number;
   wallpaperDim: number;
@@ -101,6 +103,7 @@ const DEFAULT_PREFS: PersistedThemePrefs = {
   use3dIcons: true,
   dailyGoalMins: 90,
   motionMode: 'subtle',
+  batterySaverMode: false,
   wallpaperUrl: null,
   wallpaperBlur: 14,
   wallpaperDim: 0.58,
@@ -212,6 +215,7 @@ function loadPersistedPrefs(): PersistedThemePrefs {
       colorMode,
       surfaceFinish,
       surfaceMode: deriveLegacySurfaceMode(colorMode, surfaceFinish),
+      batterySaverMode: Boolean(parsed.batterySaverMode),
       radiusScale:
         typeof parsed.radiusScale === 'number'
           ? clampPercent(parsed.radiusScale, DEFAULT_RADIUS_SCALE)
@@ -253,6 +257,7 @@ export function applyThemeAttributesToDom(state: {
   themeOverride: ThemeId | null;
   primaryHex: string;
   secondaryHex: string;
+  batterySaverMode?: boolean;
   wallpaperUrl: string | null;
   wallpaperBlur: number;
   wallpaperDim: number;
@@ -352,6 +357,11 @@ export function applyThemeAttributesToDom(state: {
     root.dataset.customAccent = 'true';
   } else {
     delete root.dataset.customAccent;
+  }
+  if (state.batterySaverMode) {
+    root.dataset.batterySaver = 'true';
+  } else {
+    delete root.dataset.batterySaver;
   }
   delete root.dataset.surface;
 
@@ -456,6 +466,23 @@ export function applyThemeAttributesToDom(state: {
       'inset 0 1px 0 rgba(255, 255, 255, 0.09)',
     );
   }
+
+  // Dedicated Battery Saver / Cool Mode: eliminate all glass blur compositing & translucent layers
+  if (state.batterySaverMode) {
+    const isLight = normalizedMode === 'light';
+    const solidCard = isLight ? '#FDFCF8' : '#0A0B0F';
+    const solidElevated = isLight ? '#F7F5EE' : '#12141A';
+    root.style.setProperty('--glass-blur', '0px');
+    root.style.setProperty('--glass-saturate', '100%');
+    root.style.setProperty('--liquid-sheen-opacity', '0');
+    root.style.setProperty('--bg-glass', solidCard);
+    root.style.setProperty('--bg-card', solidCard);
+    root.style.setProperty('--bg-surface', solidCard);
+    root.style.setProperty('--bg-elevated', solidElevated);
+    root.style.setProperty('--bg-dock', solidCard);
+    root.style.setProperty('--bg-hud', isLight ? '#F7F5EE' : '#000000');
+    root.style.setProperty('--glass-rim', 'none');
+  }
 }
 
 async function syncProfileThemeToSupabase(
@@ -477,6 +504,7 @@ function buildObjectUrlMap(
 ): {
   icons: Partial<Record<ThemeIconFileName, string>>;
   wallpaperUrl: string | null;
+  characterUrl: string | null;
 } {
   const icons: Partial<Record<ThemeIconFileName, string>> = {};
   if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -489,14 +517,19 @@ function buildObjectUrlMap(
       record.wallpaperBlob instanceof Blob
         ? URL.createObjectURL(record.wallpaperBlob)
         : null;
-    return { icons, wallpaperUrl };
+    const characterUrl =
+      record.characterBlob instanceof Blob
+        ? URL.createObjectURL(record.characterBlob)
+        : null;
+    return { icons, wallpaperUrl, characterUrl };
   }
-  return { icons, wallpaperUrl: null };
+  return { icons, wallpaperUrl: null, characterUrl: null };
 }
 
 function revokeThemeUrls(
   icons?: Partial<Record<ThemeIconFileName, string>>,
   wallpaperUrl?: string | null,
+  characterUrl?: string | null,
 ): void {
   if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
     return;
@@ -511,6 +544,9 @@ function revokeThemeUrls(
   if (wallpaperUrl && wallpaperUrl.startsWith('blob:')) {
     URL.revokeObjectURL(wallpaperUrl);
   }
+  if (characterUrl && characterUrl.startsWith('blob:')) {
+    URL.revokeObjectURL(characterUrl);
+  }
 }
 
 interface ThemeState extends PersistedThemePrefs {
@@ -520,6 +556,7 @@ interface ThemeState extends PersistedThemePrefs {
   customThemesLoaded: boolean;
   customIconUrls: Record<string, Partial<Record<ThemeIconFileName, string>>>;
   customWallpaperUrls: Record<string, string>;
+  customCharacterUrls: Record<string, string>;
   /** Local Dexie WebP blobs for per-theme RRR Universe Switch transition overrides (never uploaded to Supabase) */
   transitionOverrideBlobs: Record<string, Blob>;
   hydrateFromProfile: (profile: Profile | null, userId: string | null) => void;
@@ -560,6 +597,7 @@ interface ThemeState extends PersistedThemePrefs {
   setUse3dIcons: (enabled: boolean) => void;
   setDailyGoalMins: (mins: number) => void;
   setMotionMode: (mode: MotionMode) => void;
+  setBatterySaverMode: (enabled: boolean) => void;
   setWallpaper: (url: string | null, blur?: number, dim?: number) => void;
   setCustomIconBase: (base: Exclude<ThemeId, 'custom'>) => void;
   setRadiusScale: (scale: number) => void;
@@ -612,6 +650,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       use3dIcons: s.use3dIcons,
       dailyGoalMins: s.dailyGoalMins,
       motionMode: s.motionMode,
+      batterySaverMode: s.batterySaverMode,
       // Never persist temporary blob: URLs to localStorage; Dexie rehydrates them on load
       wallpaperUrl:
         s.wallpaperUrl && s.wallpaperUrl.startsWith('blob:')
@@ -648,6 +687,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
     customThemesLoaded: false,
     customIconUrls: {},
     customWallpaperUrls: {},
+    customCharacterUrls: {},
     transitionOverrideBlobs: {},
 
     getEffectiveTheme: () => get().themeOverride ?? get().themeId,
@@ -680,12 +720,14 @@ export const useThemeStore = create<ThemeState>((set, get) => {
         }
         const prevIcons = get().customIconUrls;
         const prevWallpapers = get().customWallpaperUrls;
+        const prevCharacters = get().customCharacterUrls;
 
         const nextIconUrls: Record<
           string,
           Partial<Record<ThemeIconFileName, string>>
         > = {};
         const nextWallpaperUrls: Record<string, string> = {};
+        const nextCharacterUrls: Record<string, string> = {};
 
         for (const rec of records) {
           const built = buildObjectUrlMap(rec);
@@ -693,11 +735,14 @@ export const useThemeStore = create<ThemeState>((set, get) => {
           if (built.wallpaperUrl) {
             nextWallpaperUrls[rec.id] = built.wallpaperUrl;
           }
+          if (built.characterUrl) {
+            nextCharacterUrls[rec.id] = built.characterUrl;
+          }
         }
 
         // Revoke previous URLs after building fresh ones
         for (const [id, urls] of Object.entries(prevIcons)) {
-          revokeThemeUrls(urls, prevWallpapers[id]);
+          revokeThemeUrls(urls, prevWallpapers[id], prevCharacters[id]);
         }
 
         const activeId = get().activeCustomThemeId;
@@ -716,6 +761,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
             customThemesLoaded: true,
             customIconUrls: nextIconUrls,
             customWallpaperUrls: nextWallpaperUrls,
+            customCharacterUrls: nextCharacterUrls,
             transitionOverrideBlobs: nextOverrideBlobs,
             primaryHex: activeRecord.primaryHex,
             secondaryHex: activeRecord.secondaryHex,
@@ -731,6 +777,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
             customThemesLoaded: true,
             customIconUrls: nextIconUrls,
             customWallpaperUrls: nextWallpaperUrls,
+            customCharacterUrls: nextCharacterUrls,
             transitionOverrideBlobs: nextOverrideBlobs,
             activeCustomThemeId: activeRecord ? activeId : null,
           });
@@ -747,7 +794,8 @@ export const useThemeStore = create<ThemeState>((set, get) => {
 
       const prevIcons = get().customIconUrls[record.id];
       const prevWp = get().customWallpaperUrls[record.id];
-      revokeThemeUrls(prevIcons, prevWp);
+      const prevChar = get().customCharacterUrls[record.id];
+      revokeThemeUrls(prevIcons, prevWp, prevChar);
 
       const built = buildObjectUrlMap(record);
       const existing = get().customThemes.filter((t) => t.id !== record.id);
@@ -762,12 +810,19 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       } else {
         delete nextWallpaperUrls[record.id];
       }
+      const nextCharacterUrls = { ...get().customCharacterUrls };
+      if (built.characterUrl) {
+        nextCharacterUrls[record.id] = built.characterUrl;
+      } else {
+        delete nextCharacterUrls[record.id];
+      }
 
       set({
         customThemes: nextThemes,
         customThemesLoaded: true,
         customIconUrls: nextIconUrls,
         customWallpaperUrls: nextWallpaperUrls,
+        customCharacterUrls: nextCharacterUrls,
       });
 
       get().activateCustomTheme(record.id, event);
@@ -819,12 +874,18 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       }
 
       const current = get();
-      revokeThemeUrls(current.customIconUrls[id], current.customWallpaperUrls[id]);
+      revokeThemeUrls(
+        current.customIconUrls[id],
+        current.customWallpaperUrls[id],
+        current.customCharacterUrls[id],
+      );
 
       const nextIconUrls = { ...current.customIconUrls };
       delete nextIconUrls[id];
       const nextWallpaperUrls = { ...current.customWallpaperUrls };
       delete nextWallpaperUrls[id];
+      const nextCharacterUrls = { ...current.customCharacterUrls };
+      delete nextCharacterUrls[id];
       const nextThemes = current.customThemes.filter((t) => t.id !== id);
 
       const wasActive = current.activeCustomThemeId === id;
@@ -836,6 +897,7 @@ export const useThemeStore = create<ThemeState>((set, get) => {
         customThemes: nextThemes,
         customIconUrls: nextIconUrls,
         customWallpaperUrls: nextWallpaperUrls,
+        customCharacterUrls: nextCharacterUrls,
         ...(wasActive
           ? {
               activeCustomThemeId: null,
@@ -1247,6 +1309,15 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       void syncProfileThemeToSupabase(get().syncedUserId, {
         motion_mode: motionMode,
       });
+    },
+
+    setBatterySaverMode: (batterySaverMode) => {
+      set({ batterySaverMode });
+      applyThemeAttributesToDom(get());
+      persistCurrent();
+      if (batterySaverMode) {
+        usePlayerSettingsStore.getState().setDataSaverMode(true);
+      }
     },
 
     setWallpaper: (wallpaperUrl, blur, dim) => {

@@ -384,21 +384,7 @@ export function CourseStudio({
     const lessons = [...existing, ...added];
     if (!lessons.length) throw Error('No lessons found.');
     const draft = { ...c, title: c.title.trim() || lessons[0].title, lessons };
-    if (source === 1 && batch?.modules?.length) {
-      const known = new Set(lessons.map((l) => l.id));
-      const saved = batch.modules.map((m) => ({
-        ...m,
-        videoIds: m.videoIds.filter((id) => known.delete(id)),
-      }));
-      if (known.size)
-        saved.push({
-          id: crypto.randomUUID(),
-          title: 'Other lessons',
-          videoIds: [...known],
-          recallPrompts: [],
-        });
-      present(organize(draft, saved));
-    } else await build(draft);
+    await build(draft, groupingEngine);
   }
   function change(next: BatchModule[]) {
     update(organize(c, next));
@@ -781,19 +767,19 @@ export function CourseStudio({
                         data-testid={`daily-goal-${tier.label.toLowerCase()}`}
                         onClick={() => patch({ budget: tier.mins })}
                         className={cn(
-                          'flex flex-col items-start rounded-locus-sm border px-2.5 py-2 text-left transition',
+                          'flex min-w-0 flex-col items-start rounded-locus-sm border px-2 py-2 text-left transition sm:px-2.5',
                           active
                             ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-sm'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
                         )}
                       >
-                        <span className="flex w-full items-center justify-between text-xs font-semibold">
-                          <span>{tier.label}</span>
-                          <span className="font-mono text-[10px] text-[var(--accent-primary)]">
+                        <span className="flex w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-xs font-semibold">
+                          <span className="whitespace-nowrap">{tier.label}</span>
+                          <span className="whitespace-nowrap font-mono text-[10px] text-[var(--accent-primary)]">
                             +{tier.xp} XP
                           </span>
                         </span>
-                        <span className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                        <span className="mt-0.5 text-[10px] leading-tight text-[var(--text-muted)]">
                           {tier.mins}m/day · {tier.tag}
                         </span>
                       </button>

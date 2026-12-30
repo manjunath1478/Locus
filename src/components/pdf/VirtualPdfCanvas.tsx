@@ -20,6 +20,7 @@ import {
   type PdfViewLayout,
 } from '@/lib/pdfUtils';
 import { cn } from '@/lib/utils';
+import { useThemeStore } from '@/stores/useThemeStore';
 
 // Configure Vite-bundled hermetic pdfjs-dist Web Worker once
 if (typeof window !== 'undefined' && !GlobalWorkerOptions.workerSrc) {
@@ -218,6 +219,7 @@ function PdfPageSlot({
   onSelectCommentPin,
   onSnipRegion,
 }: PdfPageSlotProps) {
+  const batterySaverMode = useThemeStore((s) => s.batterySaverMode);
   const pageWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -245,17 +247,19 @@ function PdfPageSlot({
         if (cancelled) return;
 
         const viewport = page.getViewport({ scale, rotation });
-        // Adaptive DPR prevents 20+ MP canvases at 300-400% zoom and keeps mobile GPUs cool
+        // Adaptive DPR prevents 20+ MP canvases at 300-400% zoom; Battery Saver caps strictly to 1.0
         const isMobileDevice = window.innerWidth < 768;
-        const dpr = isMobileDevice
-          ? scale > 2
-            ? 1.1
-            : Math.min(window.devicePixelRatio || 1, 1.35)
-          : scale > 2.2
-            ? 1.25
-            : scale > 1.5
-              ? 1.5
-              : Math.min(window.devicePixelRatio || 1, 1.85);
+        const dpr = batterySaverMode
+          ? 1
+          : isMobileDevice
+            ? scale > 2
+              ? 1.1
+              : Math.min(window.devicePixelRatio || 1, 1.35)
+            : scale > 2.2
+              ? 1.25
+              : scale > 1.5
+                ? 1.5
+                : Math.min(window.devicePixelRatio || 1, 1.85);
         const cssWidth = Math.max(1, Math.floor(viewport.width));
         const cssHeight = Math.max(1, Math.floor(viewport.height));
 
@@ -337,7 +341,7 @@ function PdfPageSlot({
         // Ignore cancellation race
       }
     };
-  }, [pdfDoc, pageNumber, scale, rotation]);
+  }, [pdfDoc, pageNumber, scale, rotation, batterySaverMode]);
 
   // Compute exact normalized bounding boxes for search matches on this page
   useEffect(() => {

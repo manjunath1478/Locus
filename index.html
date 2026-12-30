@@ -74,6 +74,9 @@
           if (prefs.customAccentOverride) {
             root.dataset.customAccent = 'true';
           }
+          if (prefs.batterySaverMode) {
+            root.dataset.batterySaver = 'true';
+          }
           if (typeof prefs.primaryHex === 'string') {
             root.style.setProperty('--user-primary', prefs.primaryHex);
           }

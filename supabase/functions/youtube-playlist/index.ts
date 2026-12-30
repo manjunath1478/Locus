@@ -434,9 +434,27 @@ function readRendererDurationSec(item: Record<string, unknown>): number {
     const parsed = Number.parseInt(String(item.lengthSeconds), 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
-  const lengthText = item.lengthText as { simpleText?: string } | undefined;
+  const lengthText = item.lengthText as { simpleText?: string; runs?: Array<{ text?: string }> } | undefined;
   if (typeof lengthText?.simpleText === 'string') {
-    return parseDurationText(lengthText.simpleText);
+    const sec = parseDurationText(lengthText.simpleText);
+    if (sec > 0) return sec;
+  }
+  if (Array.isArray(lengthText?.runs) && lengthText.runs[0]?.text) {
+    const sec = parseDurationText(lengthText.runs[0].text);
+    if (sec > 0) return sec;
+  }
+  // Newer YouTube playlistVideoRenderer embeds duration inside thumbnailOverlays
+  const overlays = item.thumbnailOverlays;
+  if (Array.isArray(overlays)) {
+    for (const overlay of overlays) {
+      const ts = (overlay as { thumbnailOverlayTimeStatusRenderer?: { text?: { simpleText?: string; runs?: Array<{ text?: string }> } } })
+        ?.thumbnailOverlayTimeStatusRenderer?.text;
+      const raw = ts?.simpleText ?? ts?.runs?.[0]?.text;
+      if (typeof raw === 'string') {
+        const sec = parseDurationText(raw);
+        if (sec > 0) return sec;
+      }
+    }
   }
   return 0;
 }

@@ -560,6 +560,9 @@ const notificationsRoute = createRoute({
 const themeCreatorRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/themes/create',
+  validateSearch: (search: Record<string, unknown>): { edit?: string } => ({
+    edit: typeof search.edit === 'string' ? search.edit : undefined,
+  }),
   component: function ThemeCreatorRouteView() {
     return (
       <RouteSuspense>

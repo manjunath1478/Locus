@@ -257,7 +257,10 @@ export const YouTubeEngine = memo(function YouTubeEngine({
     const handleVisibilityChange = () => {
       if (document.hidden) persistCurrentTime(false);
     };
+    const handlePageHide = () => persistCurrentTime(false);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
 
     // Origin-checked low-level postMessage listener for YouTube iframe fallback sync
     const handlePostMessage = (event: MessageEvent) => {
@@ -520,7 +523,7 @@ export const YouTubeEngine = memo(function YouTubeEngine({
 
     }, 250);
 
-    const autoSaveTimer = window.setInterval(() => persistCurrentTime(true), 15000);
+    const autoSaveTimer = window.setInterval(() => persistCurrentTime(true), 3000);
 
     return () => {
       queue.reset();
@@ -528,6 +531,8 @@ export const YouTubeEngine = memo(function YouTubeEngine({
       clearWaitingTimer();
       window.removeEventListener('message', handlePostMessage);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       window.clearInterval(pollTimer);
       window.clearInterval(autoSaveTimer);
       persistCurrentTime(false);

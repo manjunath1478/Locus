@@ -8,9 +8,14 @@ import {
   FileArchive,
   Grid2x2,
   Image as ImageIcon,
+  Layers,
   Loader2,
+  Palette,
+  Pencil,
+  Plus,
   Sparkles,
   Trash2,
+  UserSquare2,
   Wand2,
 } from 'lucide-react';
 import { UniverseTransitionMiniPreview } from '@/components/layout/UniverseTransitionOverlay';
@@ -26,6 +31,22 @@ import { compressImageBlobToWebp } from '@/features/video-screenshots/captureEng
 import type { CustomThemeRecord } from '@/lib/dexie';
 import { cn } from '@/lib/utils';
 import { useThemeStore } from '@/stores/useThemeStore';
+import {
+  buildUnifiedMasterThemePrompt,
+  CINEMA_DESKTOP_ANCHORS,
+  CINEMA_FX_PRESETS,
+  CINEMA_MOBILE_ANCHORS,
+  CINEMA_PAGE_META,
+  DEFAULT_CINEMA_SCENE_RECIPE,
+  extractPaletteFromIconBlobs,
+  normalizeCinemaSceneRecipe,
+  parseCinemaSceneRecipeInput,
+  parsePastedHexPalette,
+  type CinemaDesktopAnchor,
+  type CinemaMobileAnchor,
+  type CinemaPageKey,
+  type CinemaSceneRecipe,
+} from '@/theme/cinemaScene';
 import {
   ALL_CUSTOM_ICON_ORDER,
   buildCustomIconPrompt,
@@ -47,31 +68,58 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 export function ThemeCreatorPage() {
   const navigate = useNavigate();
   const sfxOn = useThemeStore((s) => s.sfxOn);
+  const customThemes = useThemeStore((s) => s.customThemes);
+  const customThemesLoaded = useThemeStore((s) => s.customThemesLoaded);
+  const loadCustomThemes = useThemeStore((s) => s.loadCustomThemes);
   const saveAndActivateCustomTheme = useThemeStore(
     (s) => s.saveAndActivateCustomTheme,
   );
 
-  // Step 1 — Identity, Colors & Ritual Copy
+  // Edit-existing-theme support
+  const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
+  const [editingCreatedAt, setEditingCreatedAt] = useState<number | null>(null);
+
+  // Step 1 — Identity, Description, Palette & Ritual Copy
   const [themeName, setThemeName] = useState('');
+  const [themeDescription, setThemeDescription] = useState('');
   const [primaryHex, setPrimaryHex] = useState('#38BDF8');
   const [secondaryHex, setSecondaryHex] = useState('#F59E0B');
+  const [pasteHexInput, setPasteHexInput] = useState('');
+  const [paletteStatus, setPaletteStatus] = useState<string | null>(null);
+  const [isExtractingColors, setIsExtractingColors] = useState(false);
   const [greeting, setGreeting] = useState('');
   const [focusCta, setFocusCta] = useState('');
+
+  // Cinema Theme Engine (3-Layer Depth Parallax + JSON FX — zero video)
   const [wallpaperBlob, setWallpaperBlob] = useState<Blob | null>(null);
   const [wallpaperPreviewUrl, setWallpaperPreviewUrl] = useState<string | null>(
     null,
   );
+  const [characterBlob, setCharacterBlob] = useState<Blob | null>(null);
+  const [characterPreviewUrl, setCharacterPreviewUrl] = useState<string | null>(
+    null,
+  );
+  const [sceneRecipe, setSceneRecipe] = useState<CinemaSceneRecipe>(() => ({
+    ...DEFAULT_CINEMA_SCENE_RECIPE,
+    pageVisibility: { ...DEFAULT_CINEMA_SCENE_RECIPE.pageVisibility },
+  }));
+  const [recipeJsonInput, setRecipeJsonInput] = useState('');
+  const [recipeStatus, setRecipeStatus] = useState<string | null>(null);
+  const [recipeError, setRecipeError] = useState<string | null>(null);
+
   const [transitionImageBlob, setTransitionImageBlob] = useState<Blob | null>(
     null,
   );
   const [isProcessingTransitionImg, setIsProcessingTransitionImg] =
     useState(false);
 
-  // Step 2 — Copyable Prompt (Pack 1 Core vs Pack 2 Extended)
-  const [promptTab, setPromptTab] = useState<'core' | 'extended'>('core');
+  // Step 2 — Unified Master Prompt (default) + Pack 1 / Pack 2 tabs
+  const [promptTab, setPromptTab] = useState<'master' | 'core' | 'extended'>(
+    'master',
+  );
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
-  // Step 3 — Smart Icon Uploader
+  // Step 3 — Smart Icon & Bundle Uploader
   const [iconBlobs, setIconBlobs] = useState<
     Partial<Record<ThemeIconFileName, Blob>>
   >({});
@@ -86,6 +134,73 @@ export function ThemeCreatorPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+
+  useEffect(() => {
+    if (!customThemesLoaded) {
+      void loadCustomThemes();
+    }
+  }, [customThemesLoaded, loadCustomThemes]);
+
+  const loadThemeIntoEditor = (record: CustomThemeRecord) => {
+    setEditingThemeId(record.id);
+    setEditingCreatedAt(record.createdAt);
+    setThemeName(record.name);
+    setThemeDescription(record.description ?? '');
+    setPrimaryHex(record.primaryHex);
+    setSecondaryHex(record.secondaryHex);
+    setGreeting(record.greeting ?? '');
+    setFocusCta(record.focusCta ?? '');
+    setIconBlobs({ ...record.icons });
+    setWallpaperBlob(record.wallpaperBlob ?? null);
+    setCharacterBlob(record.characterBlob ?? null);
+    setTransitionImageBlob(record.transitionImageBlob ?? null);
+    const normalizedRecipe = normalizeCinemaSceneRecipe(
+      record.sceneRecipe,
+      record.primaryHex,
+      record.secondaryHex,
+    );
+    setSceneRecipe(normalizedRecipe);
+    setRecipeJsonInput(JSON.stringify(normalizedRecipe, null, 2));
+    setFormError(null);
+    setPaletteStatus(`Loaded "${record.name}" for editing.`);
+  };
+
+  const resetToNewTheme = () => {
+    setEditingThemeId(null);
+    setEditingCreatedAt(null);
+    setThemeName('');
+    setThemeDescription('');
+    setPrimaryHex('#38BDF8');
+    setSecondaryHex('#F59E0B');
+    setGreeting('');
+    setFocusCta('');
+    setIconBlobs({});
+    setWallpaperBlob(null);
+    setCharacterBlob(null);
+    setTransitionImageBlob(null);
+    setSceneRecipe({
+      ...DEFAULT_CINEMA_SCENE_RECIPE,
+      pageVisibility: { ...DEFAULT_CINEMA_SCENE_RECIPE.pageVisibility },
+    });
+    setRecipeJsonInput('');
+    setPaletteStatus(null);
+    setRecipeStatus(null);
+    setRecipeError(null);
+    setUploadStatus(null);
+    setFormError(null);
+  };
+
+  // Auto-load ?edit=<themeId> when navigated from Settings
+  useEffect(() => {
+    if (!customThemesLoaded || typeof window === 'undefined') return;
+    const editId = new URLSearchParams(window.location.search).get('edit');
+    if (!editId || editingThemeId === editId) return;
+    const match = customThemes.find((t) => t.id === editId);
+    if (match) {
+      loadThemeIntoEditor(match);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customThemesLoaded, customThemes]);
 
   // Manage preview object URLs cleanly across all 24 slots
   useEffect(() => {
@@ -117,6 +232,26 @@ export function ThemeCreatorPage() {
     return () => URL.revokeObjectURL(url);
   }, [wallpaperBlob]);
 
+  useEffect(() => {
+    if (!characterBlob) {
+      setCharacterPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(characterBlob);
+    setCharacterPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [characterBlob]);
+
+  const masterPrompt = useMemo(
+    () =>
+      buildUnifiedMasterThemePrompt(
+        themeName,
+        themeDescription,
+        primaryHex,
+        secondaryHex,
+      ),
+    [themeName, themeDescription, primaryHex, secondaryHex],
+  );
   const corePrompt = useMemo(
     () => buildCustomIconPrompt(themeName, primaryHex, secondaryHex),
     [themeName, primaryHex, secondaryHex],
@@ -125,7 +260,12 @@ export function ThemeCreatorPage() {
     () => buildExtendedIconPrompt(themeName, primaryHex, secondaryHex),
     [themeName, primaryHex, secondaryHex],
   );
-  const generatedPrompt = promptTab === 'core' ? corePrompt : extendedPrompt;
+  const generatedPrompt =
+    promptTab === 'master'
+      ? masterPrompt
+      : promptTab === 'core'
+        ? corePrompt
+        : extendedPrompt;
 
   const coreIconCount = useMemo(
     () => CUSTOM_ICON_ORDER.filter((slot) => Boolean(iconBlobs[slot])).length,
@@ -161,20 +301,107 @@ export function ThemeCreatorPage() {
     }
   };
 
+  const handleApplyPastedHex = () => {
+    const parsed = parsePastedHexPalette(pasteHexInput);
+    if (!parsed || !parsed.primaryHex) {
+      setPaletteStatus('No valid #RRGGBB hex codes found. Example: #38BDF8, #F59E0B');
+      return;
+    }
+    setPrimaryHex(parsed.primaryHex);
+    if (parsed.secondaryHex) setSecondaryHex(parsed.secondaryHex);
+    setSceneRecipe((prev) => ({
+      ...prev,
+      fxColor: parsed.primaryHex!,
+      fxSecondaryColor: parsed.secondaryHex ?? prev.fxSecondaryColor,
+      tintHex: parsed.tintHex ?? prev.tintHex,
+    }));
+    setPaletteStatus(
+      `Applied ${parsed.primaryHex}${parsed.secondaryHex ? ` & ${parsed.secondaryHex}` : ''}.`,
+    );
+    playThemeSfx('custom', 'tap', sfxOn);
+  };
+
+  const handleExtractColorsFromIcons = async () => {
+    const blobs = Object.values(iconBlobs).filter((b): b is Blob => Boolean(b));
+    if (blobs.length === 0) {
+      setPaletteStatus('Upload at least one icon or sprite sheet first to extract colors.');
+      return;
+    }
+    setIsExtractingColors(true);
+    setPaletteStatus(null);
+    try {
+      const extracted = await extractPaletteFromIconBlobs(blobs);
+      if (!extracted) {
+        setPaletteStatus('Icons were too monochrome to extract vibrant accents.');
+        return;
+      }
+      setPrimaryHex(extracted.primaryHex);
+      setSecondaryHex(extracted.secondaryHex);
+      setSceneRecipe((prev) => ({
+        ...prev,
+        fxColor: extracted.primaryHex,
+        fxSecondaryColor: extracted.secondaryHex,
+      }));
+      setPaletteStatus(
+        `Extracted ${extracted.primaryHex} & ${extracted.secondaryHex} locally from your icons.`,
+      );
+      playThemeSfx('custom', 'complete', sfxOn);
+    } finally {
+      setIsExtractingColors(false);
+    }
+  };
+
+  const handleApplySceneRecipeJson = () => {
+    const result = parseCinemaSceneRecipeInput(
+      recipeJsonInput,
+      primaryHex,
+      secondaryHex,
+    );
+    if (!result.recipe) {
+      setRecipeError(result.error ?? 'Invalid JSON scene recipe.');
+      setRecipeStatus(null);
+      return;
+    }
+    setSceneRecipe(result.recipe);
+    if (result.primaryHex) setPrimaryHex(result.primaryHex);
+    if (result.secondaryHex) setSecondaryHex(result.secondaryHex);
+    setRecipeError(null);
+    setRecipeStatus(
+      `Applied Cinema Scene Recipe (${result.recipe.fx} FX · parallax ${result.recipe.parallaxStrength}px).`,
+    );
+    playThemeSfx('custom', 'complete', sfxOn);
+  };
+
   const handleWallpaperChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setFormError('Wallpaper must be a PNG, JPG, or WebP image.');
+      setFormError('Backdrop must be a PNG, JPG, or WebP image.');
       return;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setFormError('Wallpaper exceeds the 50 MB file size cap.');
+      setFormError('Backdrop exceeds the 50 MB file size cap.');
       return;
     }
     setFormError(null);
     setWallpaperBlob(file);
+  };
+
+  const handleCharacterChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError('Character cutout must be a transparent PNG or WebP image.');
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setFormError('Character image exceeds the 50 MB file size cap.');
+      return;
+    }
+    setFormError(null);
+    setCharacterBlob(file);
   };
 
   const handleTransitionImageChange = async (
@@ -215,15 +442,25 @@ export function ThemeCreatorPage() {
 
     try {
       const extracted = await extractIconsFromZip(file);
-      if (extracted.matchedCount === 0) {
+      const hasAnyData =
+        extracted.matchedCount > 0 ||
+        Boolean(extracted.manifest) ||
+        Boolean(extracted.wallpaperBlob) ||
+        Boolean(extracted.characterBlob) ||
+        Boolean(extracted.sceneRecipe);
+
+      if (!hasAnyData) {
         setUploadError(
-          'No matching icon files found in the .zip archive. Include dashboard, tasks, planner, habits, library, sticky-walls, tools, music, ai, analytics, batches, and revision (.webp/.png).',
+          'No matching LOCUS theme files found in the archive. Include .locus-theme manifest, scene.json, backdrop, character, or icons.',
         );
       } else {
-        setIconBlobs((prev) => ({ ...prev, ...extracted.icons }));
+        if (extracted.matchedCount > 0) {
+          setIconBlobs((prev) => ({ ...prev, ...extracted.icons }));
+        }
         if (extracted.manifest) {
-          if (!themeName.trim() && extracted.manifest.name) {
-            setThemeName(extracted.manifest.name);
+          if (extracted.manifest.name) setThemeName(extracted.manifest.name);
+          if (extracted.manifest.description) {
+            setThemeDescription(extracted.manifest.description);
           }
           if (
             extracted.manifest.primaryHex &&
@@ -237,24 +474,36 @@ export function ThemeCreatorPage() {
           ) {
             setSecondaryHex(extracted.manifest.secondaryHex);
           }
-          if (!greeting.trim() && extracted.manifest.greeting) {
+          if (extracted.manifest.greeting) {
             setGreeting(extracted.manifest.greeting);
           }
-          if (!focusCta.trim() && extracted.manifest.focusCta) {
+          if (extracted.manifest.focusCta) {
             setFocusCta(extracted.manifest.focusCta);
           }
         }
         if (extracted.wallpaperBlob) {
           setWallpaperBlob(extracted.wallpaperBlob);
         }
+        if (extracted.characterBlob) {
+          setCharacterBlob(extracted.characterBlob);
+        }
+        if (extracted.sceneRecipe) {
+          setSceneRecipe(extracted.sceneRecipe);
+          setRecipeJsonInput(JSON.stringify(extracted.sceneRecipe, null, 2));
+        }
+        const parts: string[] = [];
+        if (extracted.matchedCount > 0) parts.push(`${extracted.matchedCount} icons`);
+        if (extracted.wallpaperBlob) parts.push('backdrop');
+        if (extracted.characterBlob) parts.push('character cutout');
+        if (extracted.sceneRecipe) parts.push(`${extracted.sceneRecipe.fx} FX scene`);
         setUploadStatus(
-          `Extracted ${extracted.matchedCount} / 24 icons from ${file.name}.`,
+          `Imported ${parts.join(', ') || 'theme metadata'} from ${file.name}.`,
         );
         playThemeSfx('custom', 'complete', sfxOn);
       }
     } catch {
       setUploadError(
-        'Could not read the uploaded .zip file. Ensure it is a valid ZIP archive.',
+        'Could not read the uploaded .locus-theme / .zip file. Ensure it is a valid archive.',
       );
     } finally {
       setIsProcessingIcons(false);
@@ -306,23 +555,37 @@ export function ThemeCreatorPage() {
     setIconBlobs((prev) => ({ ...prev, [slot]: file }));
   };
 
+  const togglePageVisibility = (key: CinemaPageKey) => {
+    setSceneRecipe((prev) => ({
+      ...prev,
+      pageVisibility: {
+        ...prev.pageVisibility,
+        [key]: !prev.pageVisibility[key],
+      },
+    }));
+  };
+
   const buildDraftRecord = (): CustomThemeRecord => {
     const now = Date.now();
     const id =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      editingThemeId ??
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? `user-theme-${crypto.randomUUID()}`
-        : `user-theme-${now.toString(36)}`;
+        : `user-theme-${now.toString(36)}`);
     return {
       id,
       name: themeName.trim(),
+      description: themeDescription.trim() || undefined,
       primaryHex: primaryHex.toUpperCase(),
       secondaryHex: secondaryHex.toUpperCase(),
       greeting: greeting.trim() || undefined,
       focusCta: focusCta.trim() || undefined,
       icons: { ...iconBlobs },
       wallpaperBlob: wallpaperBlob ?? null,
+      characterBlob: characterBlob ?? null,
+      sceneRecipe: normalizeCinemaSceneRecipe(sceneRecipe, primaryHex, secondaryHex),
       transitionImageBlob: transitionImageBlob ?? null,
-      createdAt: now,
+      createdAt: editingCreatedAt ?? now,
       updatedAt: now,
     };
   };
@@ -347,9 +610,9 @@ export function ThemeCreatorPage() {
     }
   };
 
-  const handleExportZip = async () => {
+  const handleExportBundle = async () => {
     if (!themeName.trim()) {
-      setFormError('Enter a theme name before exporting a .zip pack.');
+      setFormError('Enter a theme name before exporting a .locus-theme bundle.');
       return;
     }
     setFormError(null);
@@ -359,11 +622,11 @@ export function ThemeCreatorPage() {
       const zipBlob = await exportCustomThemeZip(record);
       triggerBlobDownload(
         zipBlob,
-        `${slugifyThemeFilename(record.name)}-locus-theme.zip`,
+        `${slugifyThemeFilename(record.name)}.locus-theme`,
       );
       playThemeSfx('custom', 'tap', sfxOn);
     } catch {
-      setFormError('Could not package theme into a .zip archive.');
+      setFormError('Could not package theme into a .locus-theme bundle.');
     } finally {
       setIsExporting(false);
     }
@@ -388,16 +651,28 @@ export function ThemeCreatorPage() {
               <span>Back to settings</span>
             </Link>
             <h1 className="mt-1.5 font-display text-3xl font-semibold tracking-tight text-balance text-[var(--text-primary)] sm:text-4xl">
-              Create a theme
+              {editingThemeId ? `Edit "${themeName || 'Theme'}"` : 'Cinema Theme Studio'}
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-[var(--text-secondary)]">
-              Design a personalized LOCUS pack with custom accents, wallpaper,
-              and up to 24 transparent 3D icons saved offline.
+              Build or edit custom LOCUS themes with 2-layer depth parallax,
+              lightweight JSON FX, extracted palettes, and up to 24 transparent 3D
+              icons saved offline.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {editingThemeId ? (
+            <FlowButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+              onClick={resetToNewTheme}
+            >
+              New Theme
+            </FlowButton>
+          ) : null}
           <TelemetryBadge
             label="Icons ready"
             value={`${readyIconCount} / 24`}
@@ -406,17 +681,52 @@ export function ThemeCreatorPage() {
         </div>
       </header>
 
+      {/* Edit Saved Themes Picker Strip */}
+      {customThemes.length > 0 ? (
+        <div
+          data-testid="saved-themes-edit-strip"
+          className="flex flex-wrap items-center gap-2 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            Edit saved theme:
+          </span>
+          {customThemes.map((t) => {
+            const active = editingThemeId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => loadThemeIntoEditor(t)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition',
+                  active
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                )}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-white/25"
+                  style={{ backgroundColor: t.primaryHex }}
+                />
+                <span>{t.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       <form onSubmit={(e) => void handleSaveAndActivate(e)} className="space-y-8">
-        {/* STEP 1 — Theme Identity, Colors & Ritual Copy */}
+        {/* STEP 1 — Theme Identity, Description & Palette Tools */}
         <GlassCard padding="lg">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                Step 1. Theme Identity, Colors &amp; Ritual Copy
+                Step 1. Identity, Description &amp; Palette
               </h2>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Define your theme name, primary &amp; secondary hex palette,
-                optional focus ritual text, and optional background wallpaper.
+                Name your theme, describe its vibe, and set colors manually, by pasting
+                HEX codes, or by extracting directly from your uploaded icons.
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5" aria-hidden="true">
@@ -425,13 +735,13 @@ export function ThemeCreatorPage() {
                 style={{ backgroundColor: primaryHex }}
               />
               <span
-                className="h-3 w-3 rounded-full border border-white/20"
+                className="h-3.5 w-3.5 rounded-full border border-white/20"
                 style={{ backgroundColor: secondaryHex }}
               />
             </span>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="custom-theme-name"
@@ -448,7 +758,25 @@ export function ThemeCreatorPage() {
                   setThemeName(e.target.value);
                   setFormError(null);
                 }}
-                placeholder="e.g. Interstellar, Batman, Naruto"
+                placeholder="e.g. Interstellar, Batman, Spider-Verse, Ghibli"
+                className="h-11 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="custom-theme-description"
+                className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Theme Vibe / Description (Feeds the Master AI Prompt)
+              </label>
+              <input
+                id="custom-theme-description"
+                data-testid="custom-theme-description-input"
+                type="text"
+                value={themeDescription}
+                onChange={(e) => setThemeDescription(e.target.value)}
+                placeholder="e.g. Cosmic black hole horizon with warm amber dust and calm deep space"
                 className="h-11 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
             </div>
@@ -490,83 +818,93 @@ export function ThemeCreatorPage() {
             </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-5">
-            <label className="flex items-center gap-3 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
-              <input
-                type="color"
-                data-testid="creator-primary-hex"
-                aria-label="Custom theme primary color"
-                value={primaryHex}
-                onChange={(e) => setPrimaryHex(e.target.value)}
-                className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
-              />
-              <span>
-                Primary{' '}
-                <strong className="ml-1 font-mono text-[var(--text-primary)]">
-                  {primaryHex.toUpperCase()}
-                </strong>
-              </span>
-            </label>
-
-            <label className="flex items-center gap-3 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
-              <input
-                type="color"
-                data-testid="creator-secondary-hex"
-                aria-label="Custom theme secondary color"
-                value={secondaryHex}
-                onChange={(e) => setSecondaryHex(e.target.value)}
-                className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
-              />
-              <span>
-                Secondary{' '}
-                <strong className="ml-1 font-mono text-[var(--text-primary)]">
-                  {secondaryHex.toUpperCase()}
-                </strong>
-              </span>
-            </label>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)]">
-                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {wallpaperBlob ? 'Replace Wallpaper' : 'Upload Wallpaper (Optional)'}
-                </span>
+          {/* Manual Palette + Paste HEX + 1-Click Extract from Icons */}
+          <div className="mt-5 space-y-3 border-t border-[var(--border-subtle)] pt-5">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-3 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
                 <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleWallpaperChange}
-                  className="sr-only"
+                  type="color"
+                  data-testid="creator-primary-hex"
+                  aria-label="Custom theme primary color"
+                  value={primaryHex}
+                  onChange={(e) => {
+                    setPrimaryHex(e.target.value);
+                    setSceneRecipe((prev) => ({ ...prev, fxColor: e.target.value.toUpperCase() }));
+                  }}
+                  className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
                 />
+                <span>
+                  Primary{' '}
+                  <strong className="ml-1 font-mono text-[var(--text-primary)]">
+                    {primaryHex.toUpperCase()}
+                  </strong>
+                </span>
               </label>
 
-              {wallpaperPreviewUrl ? (
-                <div className="flex items-center gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-2.5 py-1.5">
-                  <img
-                    src={wallpaperPreviewUrl}
-                    alt="Wallpaper preview"
-                    className="h-7 w-12 rounded-locus-xs object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      requestDelete({
-                        title: 'Remove theme wallpaper?',
-                        description: 'Remove the uploaded custom wallpaper image from this theme draft?',
-                        confirmLabel: 'Remove Wallpaper',
-                        onConfirm: () => setWallpaperBlob(null),
-                      })
-                    }
-                    aria-label="Remove wallpaper"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-locus-sm text-[var(--text-muted)] hover:text-rose-600 [[data-mode=extra-dark]_&]:hover:text-rose-400"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              ) : null}
+              <label className="flex items-center gap-3 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
+                <input
+                  type="color"
+                  data-testid="creator-secondary-hex"
+                  aria-label="Custom theme secondary color"
+                  value={secondaryHex}
+                  onChange={(e) => {
+                    setSecondaryHex(e.target.value);
+                    setSceneRecipe((prev) => ({
+                      ...prev,
+                      fxSecondaryColor: e.target.value.toUpperCase(),
+                    }));
+                  }}
+                  className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+                <span>
+                  Secondary{' '}
+                  <strong className="ml-1 font-mono text-[var(--text-primary)]">
+                    {secondaryHex.toUpperCase()}
+                  </strong>
+                </span>
+              </label>
+
+              <FlowButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="extract-palette-from-icons-btn"
+                disabled={isExtractingColors || readyIconCount === 0}
+                leadingIcon={<Palette className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={() => void handleExtractColorsFromIcons()}
+              >
+                {isExtractingColors ? 'Extracting...' : 'Extract from Icons'}
+              </FlowButton>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                data-testid="paste-hex-palette-input"
+                value={pasteHexInput}
+                onChange={(e) => setPasteHexInput(e.target.value)}
+                placeholder="Paste HEX codes (e.g. #38BDF8, #F59E0B, #050811)"
+                className="h-9 min-w-[220px] flex-1 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              />
+              <FlowButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="apply-pasted-hex-btn"
+                onClick={handleApplyPastedHex}
+              >
+                Apply HEX
+              </FlowButton>
+            </div>
+
+            {paletteStatus ? (
+              <p className="text-xs font-medium text-[var(--accent-primary)]">
+                {paletteStatus}
+              </p>
+            ) : null}
           </div>
 
-          {/* Universe Switch Transition Image (RRR Title-Card Backdrop) */}
+          {/* Universe Switch Transition Image */}
           <div className="mt-5 grid grid-cols-1 gap-4 border-t border-[var(--border-subtle)] pt-5 lg:grid-cols-12 lg:items-center">
             <div className="space-y-3 lg:col-span-6">
               <div>
@@ -586,7 +924,7 @@ export function ThemeCreatorPage() {
                       ? 'Compressing WebP...'
                       : transitionImageBlob
                         ? 'Replace Transition Image'
-                        : 'Upload Transition Image (.jpg / .png / .webp)'}
+                        : 'Upload Transition Image'}
                   </span>
                   <input
                     type="file"
@@ -613,7 +951,7 @@ export function ThemeCreatorPage() {
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-locus-sm border border-[var(--border-subtle)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:border-rose-500/40 hover:text-rose-600 [[data-mode=extra-dark]_&]:hover:text-rose-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset to Theme Default</span>
+                    <span>Reset</span>
                   </button>
                 ) : null}
               </div>
@@ -630,16 +968,17 @@ export function ThemeCreatorPage() {
           </div>
         </GlassCard>
 
-        {/* STEP 2 — Auto-Generated Copyable AI Icon Prompt (Pack 1 & Pack 2 Tabs) */}
+        {/* STEP 2 — 1 Unified Master Prompt + Pack 1 / Pack 2 Prompts */}
         <GlassCard padding="lg">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                Step 2. Auto-Generated AI Icon Prompts
+                Step 2. Unified Master AI Prompt
               </h2>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Copy Pack 1 (Core 12) and optionally Pack 2 (Extended 12) into
-                your AI image generator to produce matching 4×3 sheets for{' '}
+                Copy ONE master prompt into Gemini, ChatGPT, or Claude to get your
+                HEX palette, backdrop + character prompts, 4×3 icon prompts, and
+                JSON Scene Recipe for{' '}
                 <strong className="text-[var(--text-primary)]">
                   {themeName.trim() || 'your theme'}
                 </strong>
@@ -663,17 +1002,34 @@ export function ThemeCreatorPage() {
             >
               {copiedPrompt
                 ? 'Copied Prompt!'
-                : promptTab === 'core'
-                  ? 'Copy Pack 1 Prompt'
-                  : 'Copy Pack 2 Prompt'}
+                : promptTab === 'master'
+                  ? 'Copy Unified Master Prompt'
+                  : promptTab === 'core'
+                    ? 'Copy Pack 1 Prompt'
+                    : 'Copy Pack 2 Prompt'}
             </FlowButton>
           </div>
 
           <div
             role="tablist"
-            aria-label="AI icon prompt packs"
-            className="mt-4 inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] p-0.5 text-xs font-medium"
+            aria-label="AI theme prompt presets"
+            className="mt-4 inline-flex flex-wrap rounded-full border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] p-0.5 text-xs font-medium"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={promptTab === 'master'}
+              data-testid="prompt-tab-master"
+              onClick={() => setPromptTab('master')}
+              className={cn(
+                'rounded-full px-3 py-1 transition-colors',
+                promptTab === 'master'
+                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              Unified Master Prompt
+            </button>
             <button
               type="button"
               role="tab"
@@ -687,7 +1043,7 @@ export function ThemeCreatorPage() {
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               )}
             >
-              Pack 1: Core (12 Icons · 4×3)
+              Pack 1: Core 12 Icons
             </button>
             <button
               type="button"
@@ -702,32 +1058,334 @@ export function ThemeCreatorPage() {
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               )}
             >
-              Pack 2: Extended Tools &amp; Studio (12 Icons · 4×3)
+              Pack 2: Extended 12 Icons
             </button>
           </div>
 
           <textarea
             readOnly
-            rows={5}
-            aria-label="Auto-generated AI icon prompt"
+            rows={promptTab === 'master' ? 10 : 5}
+            aria-label="Auto-generated AI theme prompt"
             data-testid="generated-icon-prompt"
             value={generatedPrompt}
             className="mt-3 w-full resize-none rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4 font-mono text-xs leading-relaxed text-[var(--text-secondary)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
         </GlassCard>
 
-        {/* STEP 3 — Smart Icon Uploader (.zip OR Dual 4x3 Sprite Sheets) */}
+        {/* STEP 3 — Cinema Theme Engine (2-Layer Depth Parallax + JSON FX — NO video) */}
+        <GlassCard padding="lg">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="inline-flex items-center gap-2 font-display text-xl font-semibold text-[var(--text-primary)]">
+                <Layers className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
+                <span>Step 3. Cinema Theme Engine (2-Layer Depth + JSON FX)</span>
+              </h2>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Upload a Base Scene Backdrop + optional transparent Character PNG for
+                3D depth parallax, and paste your JSON Scene Recipe. Zero video loops;
+                mobile tilt runs automatically when Battery Saver is off.
+              </p>
+            </div>
+          </div>
+
+          {/* Uploads + Live 2-Layer Preview */}
+          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="space-y-3 lg:col-span-5">
+              {/* Layer 1: Backdrop */}
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]">
+                  <ImageIcon className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span>
+                    {wallpaperBlob ? 'Replace Base Backdrop' : 'Upload Base Scene Backdrop'}
+                  </span>
+                  <input
+                    type="file"
+                    data-testid="cinema-backdrop-input"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleWallpaperChange}
+                    className="sr-only"
+                  />
+                </label>
+                {wallpaperBlob ? (
+                  <button
+                    type="button"
+                    aria-label="Remove backdrop"
+                    onClick={() => setWallpaperBlob(null)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-locus-sm border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              {/* Layer 2: Transparent Character Cutout */}
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]">
+                  <UserSquare2 className="h-3.5 w-3.5 text-[var(--accent-secondary)]" aria-hidden="true" />
+                  <span>
+                    {characterBlob
+                      ? 'Replace Character PNG'
+                      : 'Upload Character Cutout PNG (Optional)'}
+                  </span>
+                  <input
+                    type="file"
+                    data-testid="cinema-character-input"
+                    accept="image/png,image/webp"
+                    onChange={handleCharacterChange}
+                    className="sr-only"
+                  />
+                </label>
+                {characterBlob ? (
+                  <button
+                    type="button"
+                    aria-label="Remove character cutout"
+                    onClick={() => setCharacterBlob(null)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-locus-sm border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              {/* Desktop & Mobile Character Anchors */}
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                    Desktop Character Anchor
+                  </label>
+                  <select
+                    value={sceneRecipe.characterDesktopAnchor}
+                    onChange={(e) =>
+                      setSceneRecipe((prev) => ({
+                        ...prev,
+                        characterDesktopAnchor: e.target.value as CinemaDesktopAnchor,
+                      }))
+                    }
+                    className="h-9 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {CINEMA_DESKTOP_ANCHORS.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                    Mobile Character Anchor
+                  </label>
+                  <select
+                    value={sceneRecipe.characterMobileAnchor}
+                    onChange={(e) =>
+                      setSceneRecipe((prev) => ({
+                        ...prev,
+                        characterMobileAnchor: e.target.value as CinemaMobileAnchor,
+                      }))
+                    }
+                    className="h-9 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    {CINEMA_MOBILE_ANCHORS.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Mobile Tilt Toggle */}
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-pill-track)] px-3 py-2 text-xs">
+                <span className="font-medium text-[var(--text-primary)]">
+                  Mobile Tilt Parallax (Auto-off in Battery Saver)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={sceneRecipe.mobileTiltEnabled}
+                  onChange={(e) =>
+                    setSceneRecipe((prev) => ({
+                      ...prev,
+                      mobileTiltEnabled: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 accent-[var(--accent-primary)]"
+                />
+              </label>
+            </div>
+
+            {/* Live 2-Layer Mini Stage Preview */}
+            <div className="lg:col-span-7">
+              <div
+                data-testid="cinema-live-stage-preview"
+                className="relative h-48 w-full overflow-hidden rounded-locus-md border border-[var(--border-subtle)] bg-[#080A12] sm:h-56"
+              >
+                {wallpaperPreviewUrl ? (
+                  <img
+                    src={wallpaperPreviewUrl}
+                    alt="Cinema backdrop preview"
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                ) : (
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background: `radial-gradient(80% 80% at 80% 20%, ${primaryHex}33, transparent 60%), linear-gradient(145deg, #070911, #101524)`,
+                    }}
+                  />
+                )}
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    backgroundColor: sceneRecipe.tintHex,
+                    opacity: wallpaperPreviewUrl ? sceneRecipe.scrimOpacity : 0.25,
+                  }}
+                />
+                {characterPreviewUrl ? (
+                  <img
+                    src={characterPreviewUrl}
+                    alt="Character layer preview"
+                    className={cn(
+                      'absolute bottom-0 max-h-[84%] w-auto object-contain drop-shadow-2xl',
+                      sceneRecipe.characterDesktopAnchor === 'left' ||
+                        sceneRecipe.characterDesktopAnchor === 'bottom-left'
+                        ? 'left-4'
+                        : sceneRecipe.characterDesktopAnchor === 'center'
+                          ? 'left-1/2 -translate-x-1/2'
+                          : 'right-4',
+                    )}
+                    style={{ opacity: sceneRecipe.characterOpacity }}
+                  />
+                ) : null}
+                <div className="relative z-10 flex h-full flex-col justify-between p-4">
+                  <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white">
+                    FX: <strong className="uppercase">{sceneRecipe.fx}</strong> · Parallax{' '}
+                    {sceneRecipe.parallaxStrength}px
+                  </span>
+                  <div className="max-w-[65%] rounded-locus-sm border border-white/15 bg-black/45 px-3 py-2 text-white">
+                    <p className="text-xs font-semibold">
+                      {themeName.trim() || 'Live Cinema Preview'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-white/75">
+                      {greeting.trim() || 'Calm contrast scrim keeps every card readable.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Ambient FX Preset Pills */}
+          <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
+            <p className="mb-2 text-xs font-medium text-[var(--text-secondary)]">
+              Ambient 2D Canvas FX Preset
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {CINEMA_FX_PRESETS.map((preset) => {
+                const active = sceneRecipe.fx === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`cinema-fx-${preset.id}`}
+                    onClick={() =>
+                      setSceneRecipe((prev) => ({ ...prev, fx: preset.id }))
+                    }
+                    className={cn(
+                      'rounded-full border px-3 py-1 text-xs font-medium transition',
+                      active
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Paste JSON Scene Recipe */}
+          <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="cinema-recipe-json"
+                className="text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Paste AI JSON Scene Recipe (~20 lines)
+              </label>
+              <FlowButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="apply-scene-recipe-btn"
+                onClick={handleApplySceneRecipeJson}
+              >
+                Apply JSON Recipe
+              </FlowButton>
+            </div>
+            <textarea
+              id="cinema-recipe-json"
+              data-testid="cinema-recipe-json-input"
+              rows={5}
+              value={recipeJsonInput}
+              onChange={(e) => setRecipeJsonInput(e.target.value)}
+              placeholder='Paste the JSON block from your AI here (e.g. { "fx": "embers", "primaryHex": "#F59E0B", ... })'
+              className="mt-2 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+            />
+            {recipeStatus ? (
+              <p className="mt-1.5 text-xs font-medium text-emerald-600 [[data-mode=extra-dark]_&]:text-emerald-400">
+                {recipeStatus}
+              </p>
+            ) : null}
+            {recipeError ? (
+              <p className="mt-1.5 text-xs font-medium text-rose-600 [[data-mode=extra-dark]_&]:text-rose-400">
+                {recipeError}
+              </p>
+            ) : null}
+          </div>
+
+          {/* Per-Page Cinema Visibility Defaults */}
+          <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
+            <p className="text-xs font-medium text-[var(--text-secondary)]">
+              Show Cinema Backdrop On Pages (Distraction-free workspaces are OFF by default)
+            </p>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {CINEMA_PAGE_META.map((page) => {
+                const enabled = Boolean(sceneRecipe.pageVisibility[page.key]);
+                return (
+                  <button
+                    key={page.key}
+                    type="button"
+                    aria-pressed={enabled}
+                    data-testid={`cinema-page-toggle-${page.key}`}
+                    onClick={() => togglePageVisibility(page.key)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition',
+                      enabled
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-pill-track)] text-[var(--text-muted)] hover:text-[var(--text-primary)]',
+                    )}
+                  >
+                    <span>{enabled ? '✓' : '○'}</span>
+                    <span>{page.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </GlassCard>
+
+        {/* STEP 4 — Smart Icon & .locus-theme Bundle Uploader */}
         <GlassCard padding="lg">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                Step 3. Smart Icon Uploader
+                Step 4. Icons &amp; .locus-theme Bundle Import
               </h2>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Upload a <code className="font-mono">.zip</code> archive (up to
-                24 icons) OR slice Pack 1 (Core 12) and optional Pack 2
-                (Extended 12) 4×3 sheets — LOCUS strips white backgrounds
-                automatically.
+                Import a complete <code className="font-mono">.locus-theme</code> /{' '}
+                <code className="font-mono">.zip</code> bundle OR slice Pack 1 (Core
+                12) and Pack 2 (Extended 12) 4×3 sprite sheets.
               </p>
             </div>
             <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
@@ -736,7 +1394,7 @@ export function ThemeCreatorPage() {
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {/* Option A: Upload .zip */}
+            {/* Option A: Import .locus-theme / .zip */}
             <label className="flex cursor-pointer flex-col items-start justify-between gap-3 rounded-locus-md border border-dashed border-[var(--border-strong)] bg-[var(--bg-pill-track)] p-5 transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)]">
               <div className="flex items-center gap-3">
                 <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--accent-primary)]">
@@ -744,21 +1402,20 @@ export function ThemeCreatorPage() {
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">
-                    Option A — .zip Pack (Up to 24)
+                    Import .locus-theme / .zip
                   </p>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Extracts any of the 24 Core &amp; Extended icon filenames
-                    (.webp / .png)
+                    Loads icons, backdrop, character cutout, palette &amp; scene.json
                   </p>
                 </div>
               </div>
               <span className="text-xs font-medium text-[var(--accent-primary)]">
-                Choose .zip archive →
+                Choose bundle →
               </span>
               <input
                 type="file"
                 data-testid="upload-zip-input"
-                accept=".zip,application/zip,application/x-zip-compressed"
+                accept=".locus-theme,.zip,application/zip,application/x-zip-compressed"
                 onChange={(e) => void handleZipUpload(e)}
                 disabled={isProcessingIcons}
                 className="sr-only"
@@ -773,11 +1430,10 @@ export function ThemeCreatorPage() {
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">
-                    Option B1 — Pack 1 (Core 12 · 4×3)
+                    Pack 1 — Core 12 (4×3)
                   </p>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Slices into the 12 Core slots with automatic white-bg
-                    removal.
+                    Auto-slices 12 Core icons with white-background removal.
                   </p>
                 </div>
               </div>
@@ -802,11 +1458,10 @@ export function ThemeCreatorPage() {
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">
-                    Option B2 — Pack 2 (Extended 12 · Optional)
+                    Pack 2 — Extended 12 (4×3)
                   </p>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Slices Focus, Workspaces, Settings, StandBy, LUMI &amp;
-                    Tools.
+                    Slices Focus, Workspaces, Settings, StandBy, LUMI &amp; Tools.
                   </p>
                 </div>
               </div>
@@ -827,7 +1482,7 @@ export function ThemeCreatorPage() {
           {isProcessingIcons ? (
             <div className="mt-4 flex items-center gap-2 text-xs text-[var(--accent-primary)]">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>Processing icon pack locally...</span>
+              <span>Processing theme bundle locally...</span>
             </div>
           ) : null}
 
@@ -847,7 +1502,7 @@ export function ThemeCreatorPage() {
             </p>
           ) : null}
 
-          {/* Live 24-Slot Sliced Preview Grid (Core 12 + Extended 12) */}
+          {/* Live 24-Slot Sliced Preview Grid */}
           <div className="mt-6 border-t border-[var(--border-subtle)] pt-5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[var(--text-secondary)]">
@@ -918,16 +1573,16 @@ export function ThemeCreatorPage() {
           </div>
         </GlassCard>
 
-        {/* STEP 4 — Save, Activate & Share */}
+        {/* STEP 5 — Save, Activate & Export .locus-theme */}
         <GlassCard padding="lg">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                Step 4. Save, Activate &amp; Share
+                Step 5. Save, Activate &amp; Export Bundle
               </h2>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Saves your theme, icons, and wallpaper offline on this device
-                and activates it immediately.
+                Saves your Cinema Theme, icons, backdrop, character cutout, and scene
+                recipe offline on this device and activates it immediately.
               </p>
             </div>
 
@@ -938,9 +1593,9 @@ export function ThemeCreatorPage() {
                 data-testid="creator-export-zip-btn"
                 disabled={isExporting || isProcessingIcons}
                 leadingIcon={<Download className="h-4 w-4" aria-hidden="true" />}
-                onClick={() => void handleExportZip()}
+                onClick={() => void handleExportBundle()}
               >
-                {isExporting ? 'Exporting...' : 'Export .zip'}
+                {isExporting ? 'Exporting...' : 'Export .locus-theme'}
               </FlowButton>
 
               <FlowButton
@@ -950,7 +1605,11 @@ export function ThemeCreatorPage() {
                 disabled={isSaving || isProcessingIcons}
                 leadingIcon={<Wand2 className="h-4 w-4" aria-hidden="true" />}
               >
-                {isSaving ? 'Saving...' : 'Save & Activate Theme'}
+                {isSaving
+                  ? 'Saving...'
+                  : editingThemeId
+                    ? 'Update & Activate Theme'
+                    : 'Save & Activate Theme'}
               </FlowButton>
             </div>
           </div>

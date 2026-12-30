@@ -100,7 +100,7 @@ export async function syncBatchModulesAndPositions(
   return { error: null };
 }
 
-// Require the affected row. PostgREST can successfully match zero rows under RLS.
+// Require the affected row unless it is already absent remotely.
 export async function deleteRemoteCourse(
   client: Pick<typeof supabase, 'from'>,
   batchId: string,
@@ -111,10 +111,31 @@ export async function deleteRemoteCourse(
     .delete()
     .eq('id', batchId)
     .eq('user_id', owner)
-    .select('id')
-    .single();
-  if (error || data?.id !== batchId)
-    throw Error(
-      'Supabase did not confirm deletion. Your local copy is still available. Check your connection and account, then try again.',
-    );
+    .select('id');
+
+  const deletedRows = Array.isArray(data) ? data : data ? [data] : [];
+  if (!error && deletedRows.some((row) => row?.id === batchId)) {
+    return;
+  }
+
+  // If 0 rows matched (e.g., local-only course never synced or already removed remotely),
+  // verify whether the row actually still exists before failing.
+  if (!error || error.code === 'PGRST116') {
+    try {
+      const check = await client
+        .from('batches')
+        .select('id')
+        .eq('id', batchId)
+        .maybeSingle();
+      if (!check.error && !check.data) {
+        return;
+      }
+    } catch {
+      // Fall through to confirmation error below if remote check failed.
+    }
+  }
+
+  throw Error(
+    'Supabase did not confirm deletion. Your local copy is still available. Check your connection and account, then try again.',
+  );
 }

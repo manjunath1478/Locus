@@ -72,6 +72,7 @@ import {
 import { buildYouTubeWatchUrl, formatTimestamp, getYouTubeThumbnail } from '@/lib/youtube';
 import { usePlayerSettingsStore } from '@/stores/playerSettingsStore';
 import { PLAYBACK_SPEEDS, usePlayerStore } from '@/stores/usePlayerStore';
+import { useThemeStore } from '@/stores/useThemeStore';
 import type { Batch, BatchVideo, VideoNote } from '@/types/database';
 
 type ActivePlayerPopover = 'none' | 'chapters' | 'speed' | 'settings' | 'tools';
@@ -254,6 +255,7 @@ function LocusPlayerStage({
   const clearPomodoroNotice = usePlayerStore((s) => s.clearPomodoroNotice);
   const setCleanEmbedMode = usePlayerStore((s) => s.setCleanEmbedMode);
   const dataSaverMode = usePlayerSettingsStore((s) => s.dataSaverMode);
+  const batterySaverMode = useThemeStore((s) => s.batterySaverMode);
   const [qualityUnlockSecondsLeft, setQualityUnlockSecondsLeft] = useState<number | null>(null);
 
 
@@ -2102,8 +2104,8 @@ function LocusPlayerStage({
                   : 'aspect-video w-full shrink-0 rounded-none max-h-[42dvh] lg:max-h-[68vh] lg:max-w-[calc(68vh*16/9)] mx-auto',
           )}
         >
-          {/* Subtle Ambient Blur backdrop for vertical/4:3 videos — never zooms or crops the video */}
-          {!isMiniPlayer && (video.youtube_id || batch?.thumbnail_url) ? (
+          {/* Subtle Ambient Blur backdrop for vertical/4:3 videos — disabled in Battery Saver / Cool Mode */}
+          {!isMiniPlayer && !batterySaverMode && (video.youtube_id || batch?.thumbnail_url) ? (
             <img
               src={
                 video.youtube_id

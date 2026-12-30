@@ -1,6 +1,10 @@
 import JSZip from 'jszip';
 import type { CustomThemeRecord } from '@/lib/dexie';
 import {
+  normalizeCinemaSceneRecipe,
+  type CinemaSceneRecipe,
+} from '@/theme/cinemaScene';
+import {
   ALL_THEME_ICON_FILES,
   EXTENDED_ICON_FILES,
   THEME_ICON_FILES,
@@ -406,12 +410,15 @@ export interface ImportedZipThemeResult {
   matchedCount: number;
   manifest?: {
     name?: string;
+    description?: string;
     primaryHex?: string;
     secondaryHex?: string;
     greeting?: string;
     focusCta?: string;
   };
   wallpaperBlob?: Blob | null;
+  characterBlob?: Blob | null;
+  sceneRecipe?: CinemaSceneRecipe | null;
 }
 
 function inferImageMime(path: string): string {
@@ -434,6 +441,8 @@ export async function extractIconsFromZip(
   const icons: Partial<Record<ThemeIconFileName, Blob>> = {};
   let manifest: ImportedZipThemeResult['manifest'];
   let wallpaperBlob: Blob | null = null;
+  let characterBlob: Blob | null = null;
+  let sceneRecipe: CinemaSceneRecipe | null = null;
 
   const entries = Object.values(zip.files);
 
@@ -454,6 +463,10 @@ export async function extractIconsFromZip(
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         manifest = {
           name: typeof parsed.name === 'string' ? parsed.name : undefined,
+          description:
+            typeof parsed.description === 'string'
+              ? parsed.description
+              : undefined,
           primaryHex:
             typeof parsed.primaryHex === 'string'
               ? parsed.primaryHex
@@ -467,15 +480,43 @@ export async function extractIconsFromZip(
           focusCta:
             typeof parsed.focusCta === 'string' ? parsed.focusCta : undefined,
         };
+        if (parsed.sceneRecipe && typeof parsed.sceneRecipe === 'object') {
+          sceneRecipe = normalizeCinemaSceneRecipe(
+            parsed.sceneRecipe as Partial<CinemaSceneRecipe>,
+            manifest.primaryHex,
+            manifest.secondaryHex,
+          );
+        }
       } catch {
         // Ignore invalid manifest JSON
       }
       continue;
     }
 
-    if (/^wallpaper\.(webp|png|jpe?g)$/i.test(base)) {
+    if (base === 'scene.json') {
+      try {
+        const raw = await entry.async('string');
+        const parsed = JSON.parse(raw) as Partial<CinemaSceneRecipe>;
+        sceneRecipe = normalizeCinemaSceneRecipe(
+          parsed,
+          manifest?.primaryHex,
+          manifest?.secondaryHex,
+        );
+      } catch {
+        // Ignore invalid scene JSON
+      }
+      continue;
+    }
+
+    if (/^(wallpaper|backdrop)\.(webp|png|jpe?g)$/i.test(base)) {
       const buf = await entry.async('arraybuffer');
       wallpaperBlob = new Blob([buf], { type: inferImageMime(base) });
+      continue;
+    }
+
+    if (/^character\.(webp|png|jpe?g)$/i.test(base)) {
+      const buf = await entry.async('arraybuffer');
+      characterBlob = new Blob([buf], { type: inferImageMime(base) });
       continue;
     }
 
@@ -491,6 +532,8 @@ export async function extractIconsFromZip(
     matchedCount: Object.keys(icons).length,
     manifest,
     wallpaperBlob,
+    characterBlob,
+    sceneRecipe,
   };
 }
 
@@ -512,28 +555,37 @@ export async function exportCustomThemeZip(
     CustomThemeRecord,
     | 'id'
     | 'name'
+    | 'description'
     | 'primaryHex'
     | 'secondaryHex'
     | 'greeting'
     | 'focusCta'
     | 'icons'
     | 'wallpaperBlob'
+    | 'characterBlob'
+    | 'sceneRecipe'
   >,
 ): Promise<Blob> {
   const zip = new JSZip();
 
   const manifest = {
-    version: 1,
+    version: 2,
     id: theme.id,
     name: theme.name,
+    description: theme.description ?? '',
     primaryHex: theme.primaryHex,
     secondaryHex: theme.secondaryHex,
     greeting: theme.greeting ?? '',
     focusCta: theme.focusCta ?? '',
+    sceneRecipe: theme.sceneRecipe ?? null,
     exportedAt: new Date().toISOString(),
   };
 
   zip.file('theme.json', JSON.stringify(manifest, null, 2));
+
+  if (theme.sceneRecipe) {
+    zip.file('scene.json', JSON.stringify(theme.sceneRecipe, null, 2));
+  }
 
   const iconsFolder = zip.folder('icons');
   for (const slot of ALL_CUSTOM_ICON_ORDER) {
@@ -552,6 +604,16 @@ export async function exportCustomThemeZip(
           ? 'jpg'
           : 'webp';
     zip.file(`wallpaper.${wpExt}`, theme.wallpaperBlob);
+  }
+
+  if (theme.characterBlob) {
+    const charExt =
+      theme.characterBlob.type === 'image/png'
+        ? 'png'
+        : theme.characterBlob.type === 'image/jpeg'
+          ? 'jpg'
+          : 'webp';
+    zip.file(`character.${charExt}`, theme.characterBlob);
   }
 
   return zip.generateAsync({ type: 'blob' });

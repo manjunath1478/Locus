@@ -63,6 +63,8 @@ export interface NoteChecklistItem {
 export type NoteBlock =
   | { id: string; type: 'heading'; level: 1 | 2 | 3; text: string }
   | { id: string; type: 'paragraph'; text: string }
+  | { id: string; type: 'divider' }
+  | { id: string; type: 'table'; headers: string[]; rows: string[][] }
   | { id: string; type: 'checklist'; items: NoteChecklistItem[] }
   | { id: string; type: 'bullet_list'; items: string[] }
   | { id: string; type: 'numbered_list'; items: string[] }
@@ -499,6 +501,49 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
+    // Horizontal divider (---, ***, ___)
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push({
+        id: makeNoteBlockId('hr'),
+        type: 'divider',
+      });
+      i += 1;
+      continue;
+    }
+
+    // Markdown table (| col1 | col2 | followed by | --- | --- |)
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(lines[i + 1]!.trim())
+    ) {
+      const splitCells = (rowLine: string) =>
+        rowLine
+          .trim()
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((cell) => cell.trim());
+      const headers = splitCells(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length) {
+        const rowTrim = lines[i]!.trim();
+        if (!rowTrim || !rowTrim.includes('|')) break;
+        const cells = splitCells(rowTrim);
+        while (cells.length < headers.length) cells.push('');
+        rows.push(cells.slice(0, headers.length));
+        i += 1;
+      }
+      blocks.push({
+        id: makeNoteBlockId('tbl'),
+        type: 'table',
+        headers,
+        rows,
+      });
+      continue;
+    }
+
     // Heading (# through ######, normalized to levels 1-3)
     const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
@@ -587,8 +632,14 @@ export function parseMarkdownOrAiToBlocks(markdown: string): NoteBlock[] {
     const paraLines: string[] = [];
     while (i < lines.length) {
       const cur = lines[i]!.trim();
+      const nextTrim = lines[i + 1]?.trim() ?? '';
+      const startsTable =
+        cur.includes('|') &&
+        /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(nextTrim);
       if (
         !cur ||
+        /^(?:-{3,}|\*{3,}|_{3,})$/.test(cur) ||
+        startsTable ||
         /^(#{1,6})\s+(.+)$/.test(cur) ||
         cur.startsWith('>') ||
         cur.startsWith('```') ||
@@ -633,6 +684,17 @@ export function serializeBlocksToMarkdown(blocks: NoteBlock[]): string {
       }
       case 'paragraph': {
         parts.push(block.text);
+        break;
+      }
+      case 'divider': {
+        parts.push('---');
+        break;
+      }
+      case 'table': {
+        const headerRow = `| ${block.headers.join(' | ')} |`;
+        const sepRow = `| ${block.headers.map(() => '---').join(' | ')} |`;
+        const bodyRows = block.rows.map((r) => `| ${r.join(' | ')} |`);
+        parts.push([headerRow, sepRow, ...bodyRows].join('\n'));
         break;
       }
       case 'checklist': {
