@@ -34,7 +34,7 @@ export function TeachBack(props: Props) {
         type="button"
         title={'Teach It Back · ' + props.topic}
         aria-label={'Teach It Back · ' + props.topic}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-2 text-xs font-medium whitespace-nowrap text-[var(--accent-primary)]"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold whitespace-nowrap text-[var(--accent-primary)] brightness-110"
         onClick={(e) => {
           e.stopPropagation();
           setOpen(true);

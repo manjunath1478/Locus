@@ -72,7 +72,11 @@ export function HeaderOverflowMenu({
   useEffect(() => {
     if (!open || isSingleActionOnly) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node | null;
+      if (target instanceof Element && target.closest('dialog, [role="dialog"]')) {
+        return;
+      }
+      if (rootRef.current && !rootRef.current.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
       }
     };

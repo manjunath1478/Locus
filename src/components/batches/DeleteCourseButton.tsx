@@ -73,6 +73,7 @@ export function DeleteCourseButton({
             onCancel={(e) => {
               if (busy) e.preventDefault();
             }}
+            onPointerDown={(e) => e.stopPropagation()}
             onClose={() => show(false)}
             className="study-panel course-delete-dialog"
           >

@@ -154,14 +154,14 @@ export function NoteCard({
           <FlowButton
             variant="ghost"
             onClick={() => onOpen(material)}
-            className="min-w-0 flex-1 text-left px-0 py-0"
+            className="min-w-0 flex-1 justify-start overflow-hidden whitespace-normal text-left px-0 py-0"
           >
             <h3
               className={cn(
-                'line-clamp-2 font-display text-[15px] leading-snug font-semibold text-[var(--text-primary)]',
+                'line-clamp-2 break-words font-display text-[15px] leading-snug font-semibold text-[var(--text-primary)]',
               )}
             >
-              {material.title}
+              {material.title.replace(/(\*\*|__)/g, '')}
             </h3>
           </FlowButton>
 
@@ -288,11 +288,11 @@ export function NoteCard({
               <FlowButton
                 variant="ghost"
                 onClick={() => onOpen(material)}
-                className="block w-full text-left px-0 py-0"
+                className="block w-full min-w-0 overflow-hidden whitespace-normal text-left px-0 py-0"
               >
                 <p
                   className={cn(
-                    'text-[13px] leading-relaxed text-[var(--text-secondary)]',
+                    'break-words text-[13px] leading-relaxed text-[var(--text-secondary)]',
                     viewMode === 'grid' ? 'line-clamp-5' : 'line-clamp-2',
                   )}
                 >

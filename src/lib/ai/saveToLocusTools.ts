@@ -543,6 +543,9 @@ export async function saveToLibraryNote(input: {
     const cleanTitle =
       sanitizeAIText(structuredNote?.title || input.title)
         .replace(/^#+\s*/, '')
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+        .replace(/(\*\*|__|\*|_|`)/g, '')
+        .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 96) || 'AI Study Note';
     const lib = useLibraryStore.getState();

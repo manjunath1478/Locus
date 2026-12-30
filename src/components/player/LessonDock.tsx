@@ -21,6 +21,42 @@ function seek(sec: number) {
   player.seekTo(sec);
   player.play();
 }
+const SEEK_URL_REGEX = /(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)/gi;
+
+function renderLinkifiedText(segment: string, keyPrefix: string): ReactNode {
+  if (!segment) return null;
+  const nodes: ReactNode[] = [];
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  SEEK_URL_REGEX.lastIndex = 0;
+  while ((match = SEEK_URL_REGEX.exec(segment)) !== null) {
+    if (match.index > lastIdx) {
+      nodes.push(segment.slice(lastIdx, match.index));
+    }
+    const rawUrl = match[0];
+    const cleanUrl = rawUrl.replace(/[.,;:!?\])]+$/, '');
+    const trailing = rawUrl.slice(cleanUrl.length);
+    const href = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+    nodes.push(
+      <a
+        key={`${keyPrefix}-url-${match.index}`}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="break-all font-medium text-[var(--accent-primary)] underline decoration-[var(--accent-border)] underline-offset-2 hover:opacity-85"
+      >
+        {cleanUrl}
+      </a>,
+    );
+    if (trailing) nodes.push(trailing);
+    lastIdx = match.index + rawUrl.length;
+  }
+  if (lastIdx < segment.length) {
+    nodes.push(segment.slice(lastIdx));
+  }
+  return nodes;
+}
+
 function SeekText({ text }: { text: string }) {
   let index = 0;
   return (
@@ -30,14 +66,14 @@ function SeekText({ text }: { text: string }) {
         index = t.index + t.label.length;
         return (
           <Fragment key={t.index}>
-            {prefix}
+            {renderLinkifiedText(prefix, `pre-${t.index}`)}
             <button className="lesson-time" onClick={() => seek(t.seconds)}>
               {t.label}
             </button>
           </Fragment>
         );
       })}
-      {text.slice(index)}
+      {renderLinkifiedText(text.slice(index), 'tail')}
     </div>
   );
 }
@@ -362,7 +398,7 @@ export function LessonDock({
           />
         </div>
       </div>
-      <div role="tabpanel" className="space-y-3 p-4 pb-6 text-sm leading-relaxed md:pb-4">
+      <div role="tabpanel" className="space-y-3 p-4 pb-24 text-sm leading-relaxed md:pb-4">
         {activeExtra ? (
           activeExtra.content
         ) : (
