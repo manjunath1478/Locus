@@ -18,7 +18,6 @@ const LazyLandingPage = lazy(() => import('@/pages/Landing'));
 const LazyAuthPage = lazy(() => import('@/pages/Auth'));
 const LazyDashboardPage = lazy(() => import('@/pages/Dashboard'));
 const LazyBatchesPage = lazy(() => import('@/pages/Batches'));
-const LazyDsaSheetsPage = lazy(() => import('@/pages/DsaSheetsPage'));
 const LazyBatchPlayerPage = lazy(() => import('@/pages/BatchPlayer'));
 const LazyBatchRoadmapPage = lazy(() => import('@/pages/BatchRoadmapPage'));
 const LazyBatchCodeStudioPage = lazy(() => import('@/pages/BatchCodeStudioPage'));
@@ -185,33 +184,6 @@ const batchesRoute = createRoute({
     return (
       <RouteSuspense>
         <LazyBatchesPage />
-      </RouteSuspense>
-    );
-  },
-});
-
-interface DsaSheetsSearch {
-  sheet?: string;
-  problem?: string;
-}
-
-const dsaSheetsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/batches/sheets',
-  validateSearch: (search: Record<string, unknown>): DsaSheetsSearch => ({
-    sheet:
-      typeof search.sheet === 'string' && search.sheet.trim().length > 0
-        ? search.sheet.trim()
-        : undefined,
-    problem:
-      typeof search.problem === 'string' && search.problem.trim().length > 0
-        ? search.problem.trim()
-        : undefined,
-  }),
-  component: function DsaSheetsRouteView() {
-    return (
-      <RouteSuspense>
-        <LazyDsaSheetsPage />
       </RouteSuspense>
     );
   },
@@ -657,7 +629,6 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   dashboardAliasRoute,
   batchesRoute,
-  dsaSheetsRoute,
   courseOverviewRoute,
   batchDetailRoute,
   batchRoadmapRoute,

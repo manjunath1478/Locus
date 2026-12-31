@@ -243,7 +243,7 @@ export function MobileBottomNav() {
             />
           ) : null}
           <span className="relative z-10 flex flex-col items-center justify-center gap-0.5 pointer-events-none">
-            <LocusIcon name="tools" size={19} muted={!moreActive} />
+            <LocusIcon name="more" size={19} muted={!moreActive} />
             <span className="max-w-full truncate text-[10.5px] leading-none font-medium">
               More
             </span>

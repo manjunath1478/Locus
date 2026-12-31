@@ -569,7 +569,7 @@ export function DesktopSidebar({
                 ? 'Batchify navigation'
                 : 'StudyVibe navigation'
             }
-            className="locus-sidebar-scroll flex-1 overflow-x-hidden overflow-y-auto px-2.5 pt-2.5 pb-4"
+            className="locus-sidebar-scroll flex-1 overflow-x-hidden overflow-y-auto px-2.5 pt-2.5 pb-7"
           >
             <AnimatePresence mode="wait" initial={false}>
               {activeUniverse === 'studyvibe' ? (
@@ -622,7 +622,7 @@ export function DesktopSidebar({
                   {/* 2. Collapsible Tree Section 1 — Study (expanded by default) */}
                   <TreeBranch
                     title="Study"
-                    headerIcon="library"
+                    headerIcon="study"
                     expanded={studyOpen}
                     onToggle={() => setStudyOpen((v) => !v)}
                     items={studyBranchItems}
@@ -700,10 +700,10 @@ export function DesktopSidebar({
             </AnimatePresence>
           </nav>
 
-          {/* Soft 16px Bottom Fade Mask above Pinned Footer */}
+          {/* Soft 24px Bottom Fade Mask above Pinned Footer */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-[var(--bg-surface)] to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[var(--bg-surface)] to-transparent"
           />
         </div>
 

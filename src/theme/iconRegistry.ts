@@ -28,20 +28,27 @@ export type ExtendedThemeIconFileName =
   | 'mind-maps'
   | 'quiz-builder';
 
-export type ThemeIconFileName =
+export type ExtraThemeIconFileName =
+  | 'study'
+  | 'more'
+  | 'streak'
+  | 'notifications';
+
+export type BuiltinDiskIconFileName =
   | CoreThemeIconFileName
   | ExtendedThemeIconFileName;
 
-export type BuiltinDiskIconFileName = ThemeIconFileName;
+export type ThemeIconFileName =
+  | CoreThemeIconFileName
+  | ExtendedThemeIconFileName
+  | ExtraThemeIconFileName;
 
 export type LocusIconName =
   | ThemeIconFileName
-  | 'study'
   | 'upgrade-yourself'
   | 'cie'
   | 'exam'
-  | 'all-workspaces'
-  | 'streak';
+  | 'all-workspaces';
 
 export const THEME_ICON_FILES: readonly CoreThemeIconFileName[] = [
   'dashboard',
@@ -73,9 +80,17 @@ export const EXTENDED_ICON_FILES: readonly ExtendedThemeIconFileName[] = [
   'quiz-builder',
 ] as const;
 
+export const EXTRA_THEME_ICON_FILES: readonly ExtraThemeIconFileName[] = [
+  'study',
+  'more',
+  'streak',
+  'notifications',
+] as const;
+
 export const ALL_THEME_ICON_FILES: readonly ThemeIconFileName[] = [
   ...THEME_ICON_FILES,
   ...EXTENDED_ICON_FILES,
+  ...EXTRA_THEME_ICON_FILES,
 ] as const;
 
 export interface ColorModeMeta {
@@ -754,6 +769,8 @@ const SLOT_TONE: Record<LocusIconName, 'primary' | 'secondary' | 'warm' | 'cool'
   goals: 'secondary',
   'mind-maps': 'primary',
   'quiz-builder': 'cool',
+  more: 'secondary',
+  notifications: 'warm',
   'upgrade-yourself': 'secondary',
   cie: 'primary',
   exam: 'warm',
@@ -787,6 +804,8 @@ const ICON_FILE_MAP: Record<LocusIconName, CoreThemeIconFileName> = {
   goals: 'tools',
   'mind-maps': 'tools',
   'quiz-builder': 'tools',
+  more: 'tools',
+  notifications: 'ai',
   'upgrade-yourself': 'dashboard',
   cie: 'library',
   exam: 'planner',
@@ -794,7 +813,7 @@ const ICON_FILE_MAP: Record<LocusIconName, CoreThemeIconFileName> = {
   streak: 'habits',
 };
 
-/** Fallback slot chain for extended 24-icon slots when a theme omits them */
+/** Fallback slot chain for extended 28-icon slots when a theme omits them */
 export const EXTENDED_ICON_FALLBACK_MAP: Partial<
   Record<LocusIconName, ThemeIconFileName>
 > = {
@@ -808,6 +827,8 @@ export const EXTENDED_ICON_FALLBACK_MAP: Partial<
   flashcards: 'sticky-walls',
   whiteboard: 'sticky-walls',
   study: 'focus',
+  more: 'tools',
+  notifications: 'ai',
   'upgrade-yourself': 'workspace',
   cie: 'workspace',
   exam: 'workspace',
@@ -841,6 +862,8 @@ const BUILTIN_DISK_ICON_MAP: Record<LocusIconName, BuiltinDiskIconFileName> = {
   goals: 'goals',
   'mind-maps': 'mind-maps',
   'quiz-builder': 'quiz-builder',
+  more: 'tools',
+  notifications: 'ai',
   'upgrade-yourself': 'workspace',
   cie: 'workspace',
   exam: 'workspace',
@@ -848,7 +871,10 @@ const BUILTIN_DISK_ICON_MAP: Record<LocusIconName, BuiltinDiskIconFileName> = {
   streak: 'habits',
 };
 
-const BUILTIN_DEDICATED_WEBP_SLOTS = new Set<LocusIconName>(ALL_THEME_ICON_FILES);
+const BUILTIN_DEDICATED_WEBP_SLOTS = new Set<LocusIconName>([
+  ...THEME_ICON_FILES,
+  ...EXTENDED_ICON_FILES,
+]);
 
 /**
  * Returns true if the built-in theme directories on disk contain a dedicated

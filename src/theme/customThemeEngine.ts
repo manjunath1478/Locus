@@ -7,9 +7,11 @@ import {
 import {
   ALL_THEME_ICON_FILES,
   EXTENDED_ICON_FILES,
+  EXTRA_THEME_ICON_FILES,
   THEME_ICON_FILES,
   type CoreThemeIconFileName,
   type ExtendedThemeIconFileName,
+  type ExtraThemeIconFileName,
   type ThemeIconFileName,
 } from '@/theme/iconRegistry';
 
@@ -18,6 +20,9 @@ export const CUSTOM_ICON_ORDER: readonly CoreThemeIconFileName[] =
 
 export const EXTENDED_CUSTOM_ICON_ORDER: readonly ExtendedThemeIconFileName[] =
   EXTENDED_ICON_FILES;
+
+export const EXTRA_CUSTOM_ICON_ORDER: readonly ExtraThemeIconFileName[] =
+  EXTRA_THEME_ICON_FILES;
 
 export const ALL_CUSTOM_ICON_ORDER: readonly ThemeIconFileName[] =
   ALL_THEME_ICON_FILES;
@@ -36,7 +41,7 @@ export const CUSTOM_ICON_LABELS: Record<ThemeIconFileName, string> = {
   batches: '11. Batches',
   revision: '12. Revision',
   focus: '13. Focus',
-  workspace: '14. Workspaces',
+  workspace: '14. Workspace',
   settings: '15. Settings',
   standby: '16. StandBy',
   lumi: '17. LUMI Companion',
@@ -47,40 +52,62 @@ export const CUSTOM_ICON_LABELS: Record<ThemeIconFileName, string> = {
   goals: '22. Goals',
   'mind-maps': '23. Mind Maps',
   'quiz-builder': '24. Quiz Builder',
+  study: '25. Study Group',
+  more: '26. More (Mobile)',
+  streak: '27. Study Streak',
+  notifications: '28. Notifications',
 };
 
 const ICON_SET = new Set<string>(ALL_THEME_ICON_FILES);
 
 /**
- * Generates the exact 4x3 AI Icon Grid prompt interpolated with the user's
- * Theme Name, Primary Hex, and Secondary Hex, mapped 1:1 to the 12 Core Dock slots.
+ * Generates the Pack 1 (Core 12) 4x3 AI Icon Grid prompt.
+ * Never injects hardcoded seed HEX colors — lets the AI choose the authentic theme palette.
+ * Weaves stylized theme characters into EVERY icon with 12 completely unique silhouettes.
  */
 export function buildCustomIconPrompt(
   themeName: string,
-  primaryHex: string,
-  secondaryHex: string,
+  themeDescription = '',
 ): string {
   const safeName = themeName.trim() || '[THEME NAME]';
-  const safePrimary = primaryHex.trim().toUpperCase() || '#8B5CF6';
-  const safeSecondary = secondaryHex.trim().toUpperCase() || '#00F0FF';
+  const safeVibe = themeDescription.trim()
+    ? ` (${themeDescription.trim()})`
+    : '';
 
-  return `Generate a clean 4 columns by 3 rows grid of 12 separate ultra-minimal matte-luxury 3D app UI icons inspired by ${safeName} (no grid lines, no boxes, no text, no letters, generous even white space between every icon) isolated on a pure flat solid white #FFFFFF background with zero floor shadows. Palette: restrained matte charcoal accented with ${safePrimary} and ${safeSecondary}, zero bright cartoon colors. Exact 12 themed icons left-to-right, top-to-bottom: Row 1: (1) Home / Dashboard emblem, (2) Tasks checklist shield, (3) Study Schedule calendar-clock, (4) Daily Habits flame/ring; Row 2: (5) Library codex/book, (6) Pinned Sticky Note card, (7) Crossed Study Tools, (8) Headphones / Music emblem; Row 3: (9) AI Neural Star (zero letters), (10) Rising 3-bar Analytics chart, (11) Batch Video Play stack, (12) Circular Revision loop. Soft diffused studio lighting, zero text, zero watermark.`;
+  return `Generate a crisp 4 columns by 3 rows grid of 12 separate bespoke studio-grade app icons inspired by "${safeName}"${safeVibe} isolated on a pure flat solid white #FFFFFF background (NO grid lines, NO borders, NO frames, NO text, NO letters, NO floor shadows, generous even white space between every icon). ZERO AI SLOP RULE: Hand-crafted art direction with tactile matte enamel, brushed metal, and woven fabric textures — strictly NO plastic/rubbery glossy 3D sheen, NO generic neon cyan-purple gradients, NO waxy faces, NO blurry glow halos, NO cluttered noise. Choose the authentic signature color palette of "${safeName}" naturally so every icon reads razor-sharp at 24px on both OLED black and crisp light surfaces. CHARACTER RULE: Involve a bespoke stylized miniature character or mascot from "${safeName}" (using iconic costumes, masks, hairstyles, silhouettes, and signature props — never photorealistic real-world actor faces) interacting with EVERY single icon, and ensure ALL 12 silhouettes are 100% visually distinct with zero repeated shapes. Exact 12 icons left-to-right, top-to-bottom: Row 1: (1) Home — mini hero perched beside an iconic sanctuary crest/citadel roof, (2) Tasks — character checking off a wax-sealed mission scroll with a glowing checkmark, (3) Planner — character adjusting a ringed astronomical calendar dial, (4) Habits — character tending a glowing botanical sprout inside a circular vitality ring; Row 2: (5) Library — character reading atop an open leather-bound codex with bookmark ribbon, (6) Sticky Walls — character pinning a folded corner memo note with a themed pushpin, (7) Tools — character holding crossed artisan wrench and drafting compass, (8) Music — character wearing sculpted studio headphones with floating soundwave arcs; Row 3: (9) AI Studio — character summoning a luminous 4-point neural star prism (zero letters), (10) Analytics — character standing beside rising stepped crystal bar pillars, (11) Batches — character projecting a layered cinema play-reel stack, (12) Revision — character riding a twin-arrow circular boomerang refresh loop. Restrained studio rim lighting, crisp silhouettes, zero text, zero watermark.`;
 }
 
 /**
- * Generates the matching Pack 2 (Extended Tools & Studio) 4x3 AI Icon Grid prompt
- * for the 12 additional sidebar & study-tool slots.
+ * Generates the Pack 2 (Extended 12) 4x3 AI Icon Grid prompt matching Pack 1,
+ * with stylized characters in every icon and zero silhouette overlap with Pack 1.
  */
 export function buildExtendedIconPrompt(
   themeName: string,
-  primaryHex: string,
-  secondaryHex: string,
+  themeDescription = '',
 ): string {
   const safeName = themeName.trim() || '[THEME NAME]';
-  const safePrimary = primaryHex.trim().toUpperCase() || '#8B5CF6';
-  const safeSecondary = secondaryHex.trim().toUpperCase() || '#00F0FF';
+  const safeVibe = themeDescription.trim()
+    ? ` (${themeDescription.trim()})`
+    : '';
 
-  return `Generate a clean 4 columns by 3 rows grid of 12 separate ultra-minimal matte-luxury 3D app UI icons inspired by ${safeName} matching the exact same material, lighting, and proportions as Pack 1 (no grid lines, no boxes, no text, no letters, generous even white space between every icon) isolated on a pure flat solid white #FFFFFF background with zero floor shadows. Palette: restrained matte charcoal accented with ${safePrimary} and ${safeSecondary}, zero bright cartoon colors. Exact 12 themed icons left-to-right, top-to-bottom: Row 1: (1) Focus hourglass/timer, (2) Workspaces folder/desk, (3) Settings gear, (4) StandBy desk clock; Row 2: (5) LUMI Companion friendly glowing orb/spark, (6) Code Studio code brackets/terminal, (7) Flashcards stacked study cards, (8) Formula Sheets math sigma/formula page; Row 3: (9) Whiteboard sketch board/pen, (10) Goals target/bullseye, (11) Mind Maps connected nodes, (12) Quiz Builder checklist/quiz badge. Soft diffused studio lighting, zero text, zero watermark.`;
+  return `Generate a crisp 4 columns by 3 rows grid of 12 separate bespoke studio-grade app icons inspired by "${safeName}"${safeVibe} matching the exact same tactile material, lighting, scale, and authentic color palette as Pack 1, isolated on a pure flat solid white #FFFFFF background (NO grid lines, NO borders, NO text, NO letters, NO floor shadows, generous even white space between every icon). ZERO AI SLOP RULE: Strictly NO plastic/rubbery glossy 3D sheen, NO generic neon gradients, NO waxy airbrushing, NO cluttered noise — keep every silhouette razor-sharp at 24px. CHARACTER RULE: Feature a bespoke stylized miniature character from "${safeName}" (iconic outfits, masks, hairstyles, and signature props — never photorealistic real-world actor faces) inside EVERY icon, with 12 completely unique silhouettes that never repeat Pack 1 shapes. Exact 12 icons left-to-right, top-to-bottom: Row 1: (1) Focus — character meditating beside a glowing glass sand-hourglass, (2) Workspace — character organizing a sleek floating 3-layer modular desk folder, (3) Settings — character turning a precision metallic mechanical gear cog, (4) StandBy — character leaning on a horizontal retro flip desk-clock; Row 2: (5) LUMI Companion — friendly floating spirit orb with subtle orbiting halo, (6) Code Studio — character typing before crisp holographic angle-brackets terminal, (7) Flashcards — character flipping two fanned tilted study cards, (8) Formula Sheets — character holding a sculpted geometric sigma prism slate; Row 3: (9) Whiteboard — character sketching with a stylus on a tilted studio easel, (10) Goals — character aiming a themed arrow/dart into a circular bullseye target, (11) Mind Maps — character linking three glowing floating constellation nodes, (12) Quiz Builder — character celebrating with a lightning-bolt trivia buzzer trophy. Restrained studio rim lighting, crisp silhouettes, zero text, zero watermark.`;
+}
+
+/**
+ * Generates the Pack 3 (Desktop & Mobile Extras — 4 icons in a 2x2 grid) AI Icon prompt.
+ * Covers Study Group, Mobile More drawer, Study Streak badge, and Notifications bell.
+ * Workspaces remain dynamic (no hardcoded workspace icons).
+ */
+export function buildExtraIconPrompt(
+  themeName: string,
+  themeDescription = '',
+): string {
+  const safeName = themeName.trim() || '[THEME NAME]';
+  const safeVibe = themeDescription.trim()
+    ? ` (${themeDescription.trim()})`
+    : '';
+
+  return `Generate a crisp 2 columns by 2 rows grid of 4 separate bespoke studio-grade app icons inspired by "${safeName}"${safeVibe} matching the exact same tactile material, lighting, scale, and authentic color palette as Packs 1 and 2, isolated on a pure flat solid white #FFFFFF background (NO grid lines, NO borders, NO text, NO letters, NO floor shadows, generous even white space between every icon). ZERO AI SLOP RULE: Strictly NO plastic/rubbery glossy 3D sheen, NO generic neon gradients, NO waxy airbrushing, NO cluttered noise — keep every silhouette razor-sharp at 24px. CHARACTER RULE: Feature a bespoke stylized miniature character from "${safeName}" (iconic outfits, masks, hairstyles, and signature props — never photorealistic real-world actor faces) in ALL 4 icons, with 4 completely unique silhouettes distinct from Packs 1 and 2. Exact 4 icons left-to-right, top-to-bottom: Row 1: (1) Study Group — character wearing a scholar cap holding a glowing study lantern (distinct from Library book), (2) More (Mobile Menu) — character peeking over a 4-orb rounded bento portal grid; Row 2: (3) Study Streak — character powering up inside a blazing stylized ember flame emblem, (4) Notifications — character ringing a sculpted resonant hanging signal bell. Restrained studio rim lighting, crisp silhouettes, zero text, zero watermark.`;
 }
 
 /**
@@ -132,10 +159,15 @@ export function matchIconFileName(filePath: string): ThemeIconFileName | null {
     pomodoro: 'focus',
     habit: 'habits',
     rituals: 'habits',
-    streak: 'habits',
+    flame: 'streak',
+    fire: 'streak',
+    'study-streak': 'streak',
+    study_streak: 'streak',
     book: 'library',
     books: 'library',
     notes: 'library',
+    'study-group': 'study',
+    study_group: 'study',
     sticky: 'sticky-walls',
     stickies: 'sticky-walls',
     'notes-wall': 'sticky-walls',
@@ -144,6 +176,12 @@ export function matchIconFileName(filePath: string): ThemeIconFileName | null {
     walls: 'sticky-walls',
     workspaces: 'workspace',
     wrench: 'tools',
+    menu: 'more',
+    drawer: 'more',
+    'more-menu': 'more',
+    bell: 'notifications',
+    notification: 'notifications',
+    alerts: 'notifications',
     audio: 'music',
     headphones: 'music',
     studio: 'ai',
@@ -336,17 +374,17 @@ function loadImageElementFromBlob(blob: Blob): Promise<HTMLImageElement> {
 }
 
 /**
- * Slices a single 4x3 sprite-sheet image into 12 equal cells on offscreen
- * HTML5 canvases, strips the exterior white background via flood-fill, and
- * center-fits each icon into a 128x128 transparent WebP Blob.
+ * Slices a sprite-sheet image (4x3 for 12-icon packs, 2x2 for 4-icon Pack 3)
+ * into equal cells on offscreen HTML5 canvases, strips the exterior white
+ * background via flood-fill, and center-fits each icon into a 128x128 transparent WebP Blob.
  */
 export async function sliceSpriteSheetToWebpBlobs(
   file: Blob,
   slotOrder: readonly ThemeIconFileName[] = CUSTOM_ICON_ORDER,
+  cols = 4,
+  rows = 3,
 ): Promise<Partial<Record<ThemeIconFileName, Blob>>> {
   const img = await loadImageElementFromBlob(file);
-  const cols = 4;
-  const rows = 3;
   const cellW = img.naturalWidth / cols;
   const cellH = img.naturalHeight / rows;
 
@@ -403,6 +441,48 @@ export async function sliceSpriteSheetToWebpBlobs(
   }
 
   return result;
+}
+
+/**
+ * Strips exterior solid/near-white background from a single uploaded Character Cutout
+ * or individual icon/sticker image, tight-crops to the opaque subject, and returns
+ * a crisp transparent WebP Blob so AI-generated #FFFFFF cutouts never show a white box.
+ */
+export async function stripWhiteBackgroundFromImageBlob(
+  file: Blob,
+  maxDimension = 1400,
+): Promise<Blob> {
+  const img = await loadImageElementFromBlob(file);
+  const scale = Math.min(1, maxDimension / Math.max(img.naturalWidth, img.naturalHeight, 1));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = w;
+  srcCanvas.height = h;
+  const srcCtx = srcCanvas.getContext('2d');
+  if (!srcCtx) return file;
+
+  srcCtx.drawImage(img, 0, 0, w, h);
+  const imageData = srcCtx.getImageData(0, 0, w, h);
+  const bbox = removeExteriorWhitePixels(imageData.data, w, h);
+  srcCtx.putImageData(imageData, 0, 0);
+
+  if (bbox.isEmpty) return file;
+
+  const pad = 8;
+  const bw = bbox.maxX - bbox.minX + 1;
+  const bh = bbox.maxY - bbox.minY + 1;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = bw + pad * 2;
+  outCanvas.height = bh + pad * 2;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return file;
+
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(srcCanvas, bbox.minX, bbox.minY, bw, bh, pad, pad, bw, bh);
+  return canvasToWebpBlob(outCanvas);
 }
 
 export interface ImportedZipThemeResult {

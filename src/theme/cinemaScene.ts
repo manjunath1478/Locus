@@ -218,6 +218,8 @@ export function parseCinemaSceneRecipeInput(
   recipe: CinemaSceneRecipe | null;
   primaryHex?: string;
   secondaryHex?: string;
+  ritualGreeting?: string;
+  focusCta?: string;
   error?: string;
 } {
   const cleaned = rawText
@@ -244,12 +246,21 @@ export function parseCinemaSceneRecipeInput(
       typeof parsed.secondaryHex === 'string' && /^#?[0-9a-fA-F]{6}$/.test(parsed.secondaryHex.trim())
         ? normalizeHex(parsed.secondaryHex, fallbackSecondary)
         : undefined;
+    const rawGreeting = parsed.ritualGreeting ?? parsed.greeting;
+    const ritualGreeting =
+      typeof rawGreeting === 'string' && rawGreeting.trim()
+        ? rawGreeting.trim()
+        : undefined;
+    const focusCta =
+      typeof parsed.focusCta === 'string' && parsed.focusCta.trim()
+        ? parsed.focusCta.trim()
+        : undefined;
     const recipe = normalizeCinemaSceneRecipe(
       parsed as Partial<CinemaSceneRecipe>,
       primaryHex ?? fallbackPrimary,
       secondaryHex ?? fallbackSecondary,
     );
-    return { recipe, primaryHex, secondaryHex };
+    return { recipe, primaryHex, secondaryHex, ritualGreeting, focusCta };
   } catch {
     return {
       recipe: null,
@@ -415,54 +426,54 @@ export function resolveCinemaPageKey(pathname: string): CinemaPageKey {
 }
 
 /**
- * Builds ONE unified Master Prompt that any external AI (ChatGPT, Gemini, Claude)
- * can use to generate a complete LOCUS Cinema Theme Pack:
- * palette HEX + Pack 1 & Pack 2 icon prompts + Backdrop & Character PNG prompts + ~25-line JSON Scene Recipe.
+ * PROMPT 1 — Theme Blueprint (3 Sections: Icons, Scenery, Remaining Assets).
+ * Never injects hardcoded seed HEX colors — the AI invents the authentic theme palette.
  */
-export function buildUnifiedMasterThemePrompt(
+export function buildThemeBlueprintPrompt(
   themeName: string,
   description: string,
-  primaryHex: string,
-  secondaryHex: string,
 ): string {
   const safeName = themeName.trim() || '[THEME NAME]';
   const safeDesc =
-    description.trim() || 'Cinematic, calm, study-friendly atmosphere with deep contrast';
-  const safePrimary = primaryHex.trim().toUpperCase() || '#38BDF8';
-  const safeSecondary = secondaryHex.trim().toUpperCase() || '#F59E0B';
+    description.trim() || 'Cinematic, atmospheric, study-friendly world with deep contrast';
 
-  return `You are designing a complete custom Cinema Theme Pack for LOCUS (a calm, OLED-first study workspace) inspired by "${safeName}".
+  return `You are a creative director designing a complete custom Cinema Theme Pack for LOCUS (a calm, OLED-first study workspace for Desktop & Mobile) inspired by "${safeName}".
 Creative Direction / Vibe: ${safeDesc}
-Suggested Seed Colors: Primary ${safePrimary}, Secondary ${safeSecondary} (feel free to refine for maximum harmony & legibility on OLED dark + Warm Alabaster light).
 
-Return ALL 4 sections below in one clean response:
+IMPORTANT RULES:
+- ZERO AI SLOP RULE: Every visual must look like intentional, bespoke studio art direction — NEVER generic AI slop. Strictly forbid plastic/rubbery glossy renders, waxy airbrushed textures, generic neon cyan-magenta gradients, overblown glowing lens flares, distorted chibi/Funko-pop proportions, melted hands/props, or cluttered stock clichés. Specify authentic tactile materials (matte enamel, brushed metal, woven fabric, weathered stone/wood, real film grain, deliberate chiaroscuro lighting) and clean silhouettes that stay razor-sharp even at 24px.
+- AUTHENTIC PALETTE: Choose the most authentic signature color palette for "${safeName}" yourself (do NOT use generic defaults). Ensure Primary and Secondary HEX accents stay crisp and legible on both pure OLED dark (#000000) and Apple Light (#F5F5F7).
+- CHARACTER STYLIZATION RULE: To capture the true character vibe without triggering real-person/public-figure image blocks, describe characters as bespoke studio-illustrated or hand-sculpted collectible figures defined by iconic outfits, masks, hairstyles, silhouettes, and signature props (never photorealistic likenesses of real-world actors).
+- UNIQUENESS RULE: Every single icon across all 28 app slots must have a 100% distinct silhouette and involve a stylized theme character interacting with the object. Never repeat similar shapes (e.g., Library vs Study Group, Tasks vs Quiz Builder, Focus vs StandBy, Habits vs Streak).
 
-### 1. Color Palette (HEX)
-Provide exact #RRGGBB values for:
-- primaryHex
-- secondaryHex
-- tintHex (deep dark backdrop scrim tint)
-- ritualGreeting (1 short atmospheric greeting line)
-- focusCta (2-4 word focus button label)
+Generate your own detailed, copy-ready blueprint organized into EXACTLY these 3 sections:
 
-### 2. Cinema Visual Image Prompts (2-Layer Depth Parallax — NO video)
-A) **Backdrop Scene Prompt (16:9 widescreen, high contrast, calm negative space on left/center for UI readability, zero text/watermarks)** tailored to "${safeName}" (${safeDesc}).
-B) **Optional Character / Focal Cutout Prompt (transparent PNG or pure flat #FFFFFF background for easy cutout, clean silhouette, dramatic rim lighting matching ${safePrimary} & ${safeSecondary}, positioned to anchor cleanly at bottom-right, zero text)**.
+### Section 1 — Icons (All 28 Fixed Desktop & Mobile Icons — Character-Infused)
+Design a concise, vivid visual concept for each of the 28 unique icons (workspaces are dynamic, so only 1 generic Workspace icon is needed):
+- Pack 1 (4x3 — Core 12): (1) Home, (2) Tasks, (3) Planner, (4) Habits, (5) Library, (6) Sticky Walls, (7) Tools, (8) Music, (9) AI Studio, (10) Analytics, (11) Batches, (12) Revision.
+- Pack 2 (4x3 — Extended 12): (13) Focus, (14) Workspace, (15) Settings, (16) StandBy, (17) LUMI Companion, (18) Code Studio, (19) Flashcards, (20) Formula Sheets, (21) Whiteboard, (22) Goals, (23) Mind Maps, (24) Quiz Builder.
+- Pack 3 (2x2 — Desktop & Mobile Extras 4): (25) Study Group, (26) More (Mobile Drawer), (27) Study Streak, (28) Notifications.
 
-### 3. Icon Grid Prompts (4x3 Sprite Sheets on pure flat #FFFFFF background, zero grid lines, zero text, generous even whitespace)
-A) **Pack 1 (Core 12 Icons)**: Row 1: (1) Home, (2) Tasks, (3) Planner, (4) Habits; Row 2: (5) Library, (6) Sticky Walls, (7) Tools, (8) Music; Row 3: (9) AI Neural Star, (10) Analytics, (11) Batches Video Stack, (12) Revision Loop.
-B) **Pack 2 (Extended 12 Icons)**: Row 1: (1) Focus Timer, (2) Workspaces, (3) Settings Gear, (4) StandBy Clock; Row 2: (5) LUMI Orb, (6) Code Studio, (7) Flashcards, (8) Formula Sheets; Row 3: (9) Whiteboard, (10) Goals, (11) Mind Maps, (12) Quiz Builder.
+### Section 2 — Scenery & Transition
+- Write a rich 16:9 widescreen Base Cinema Backdrop concept (calm negative space on left/center so study cards stay legible, zero text/watermarks).
+- Write a dramatic 16:9 Universe Switch Transition backdrop concept for the StudyVibe <-> Batchify switch.
+- Describe the bottom-right Character Cutout framing & rim-lighting mood.
 
-### 4. LOCUS Cinema Scene Recipe JSON (paste directly into LOCUS Theme Studio)
-Output ONE valid JSON block (~20 lines) following this exact schema:
+### Section 3 — Remaining Assets (HEX Palette, Ritual Copy & Cinema Scene JSON)
+Provide:
+1. Authentic Primary HEX, Secondary HEX, and deep backdrop Tint HEX.
+2. One short atmospheric ritualGreeting and a 2-4 word focusCta button label.
+3. ONE valid ~20-line JSON block ready to paste directly into LOCUS Theme Studio:
 \`\`\`json
 {
   "version": 1,
-  "primaryHex": "${safePrimary}",
-  "secondaryHex": "${safeSecondary}",
+  "primaryHex": "#RRGGBB",
+  "secondaryHex": "#RRGGBB",
+  "ritualGreeting": "Short atmospheric greeting line",
+  "focusCta": "2-4 Word Focus CTA",
   "fx": "embers | rain | snow | stars | dust | petals | aurora | scanlines | none",
-  "fxColor": "${safePrimary}",
-  "fxSecondaryColor": "${safeSecondary}",
+  "fxColor": "#RRGGBB",
+  "fxSecondaryColor": "#RRGGBB",
   "fxDensity": 0.75,
   "fxSpeed": 0.7,
   "tintHex": "#050811",
@@ -477,3 +488,77 @@ Output ONE valid JSON block (~20 lines) following this exact schema:
 }
 \`\`\``;
 }
+
+/**
+ * PROMPT 2 — Dedicated Background & Icons Image Generation Prompt.
+ * Gives copy-ready, fully detailed image prompts for the 16:9 Scenery Backdrop
+ * plus all 3 sprite sheets (Pack 1 4x3, Pack 2 4x3, Pack 3 2x2) with characters
+ * woven into EVERY icon and 28 completely distinct silhouettes.
+ */
+export function buildBackgroundAndIconsPrompt(
+  themeName: string,
+  description: string,
+): string {
+  const safeName = themeName.trim() || '[THEME NAME]';
+  const safeDesc =
+    description.trim() || 'Cinematic, atmospheric, study-friendly world with deep contrast';
+
+  return `Create bespoke, studio-grade visual assets for a custom LOCUS Cinema Theme inspired by "${safeName}" (${safeDesc}).
+ZERO AI SLOP RULE: Make every asset look hand-crafted by an award-winning art director — NEVER generic AI slop. Strictly NO plastic/rubbery glossy 3D sheen, NO waxy airbrushed surfaces, NO generic neon cyan-purple glow, NO overblown lens flares, NO distorted proportions, NO cluttered noise. Use authentic tactile materials (matte enamel, brushed metal, woven cloth, subtle film texture, controlled cinematic lighting) and the authentic signature color palette of "${safeName}" naturally (no forced seed colors). Style all characters as bespoke studio-illustrated or hand-sculpted collectible figures defined by iconic outfits, masks, hairstyles, silhouettes, and signature props (never photorealistic real-world actor faces) so every image generates cleanly.
+
+==================================================
+A) 16:9 BASE CINEMA SCENERY BACKDROP (Generate 1 widescreen 16:9 image)
+==================================================
+Ultra-high-resolution 16:9 matte-painted cinematic environment inspired by "${safeName}" (${safeDesc}). Natural filmic color grading, subtle atmospheric depth, and calm darker negative space across the left and center-left so floating study cards remain effortless to read. Authentic architectural or landscape silhouettes in the distance, restrained natural lighting, zero AI-gloss, zero text, zero UI chrome, zero watermarks.
+
+==================================================
+B) PACK 1 — CORE 12 ICONS (Generate ONE 4 columns x 3 rows grid on pure flat #FFFFFF)
+==================================================
+Clean 4x3 grid of 12 separate collectible 3D app icons inspired by "${safeName}" isolated on a pure flat solid white #FFFFFF background (NO grid lines, NO boxes, NO borders, NO text, NO letters, NO floor shadows, generous even white space between every icon). Involve a stylized miniature character from "${safeName}" in EVERY icon, with 12 completely unique silhouettes:
+- Row 1: (1) Home — mini character beside an iconic sanctuary crest/citadel roof; (2) Tasks — character checking off a wax-sealed mission scroll; (3) Planner — character turning a ringed astronomical calendar dial; (4) Habits — character tending a glowing botanical sprout inside a circular vitality ring.
+- Row 2: (5) Library — character reading atop an open leather-bound codex with ribbon; (6) Sticky Walls — character pinning a folded memo note with a themed pushpin; (7) Tools — character holding crossed artisan wrench and compass; (8) Music — character wearing sculpted studio headphones with floating soundwave arcs.
+- Row 3: (9) AI Studio — character summoning a luminous 4-point neural star prism (zero letters); (10) Analytics — character standing beside rising stepped crystal bar pillars; (11) Batches — character projecting a layered cinema play-reel stack; (12) Revision — character riding a twin-arrow circular refresh boomerang loop.
+
+==================================================
+C) PACK 2 — EXTENDED 12 ICONS (Generate ONE 4 columns x 3 rows grid on pure flat #FFFFFF)
+==================================================
+Clean 4x3 grid of 12 separate collectible 3D app icons inspired by "${safeName}" matching the exact material, lighting, scale, and palette of Pack 1 on a pure flat solid white #FFFFFF background (NO grid lines, NO boxes, NO text, NO floor shadows, generous even white space). Involve a stylized miniature character from "${safeName}" in EVERY icon, with 12 unique silhouettes that never repeat Pack 1:
+- Row 1: (13) Focus — character meditating beside a glowing glass sand-hourglass; (14) Workspace — character organizing a floating 3-layer modular desk folder; (15) Settings — character turning a precision metallic mechanical gear cog; (16) StandBy — character leaning on a horizontal retro flip desk-clock.
+- Row 2: (17) LUMI Companion — friendly floating chibi spirit orb with orbiting halo; (18) Code Studio — character typing before glowing holographic angle-brackets terminal; (19) Flashcards — character flipping two fanned tilted study cards; (20) Formula Sheets — character holding a sculpted geometric sigma prism slate.
+- Row 3: (21) Whiteboard — character sketching with a glowing stylus on a tilted studio easel; (22) Goals — character aiming a themed arrow into a circular bullseye target; (23) Mind Maps — character linking three glowing constellation nodes; (24) Quiz Builder — character celebrating with a lightning-bolt trivia buzzer trophy.
+
+==================================================
+D) PACK 3 — DESKTOP & MOBILE EXTRAS 4 ICONS (Generate ONE 2 columns x 2 rows grid on pure flat #FFFFFF)
+==================================================
+Clean 2x2 grid of 4 separate collectible 3D app icons inspired by "${safeName}" matching Packs 1 & 2 on a pure flat solid white #FFFFFF background (NO grid lines, NO boxes, NO text, NO floor shadows, generous even white space). Involve a stylized miniature character from "${safeName}" in ALL 4 icons:
+- Row 1: (25) Study Group — character wearing a scholar cap holding a glowing study lantern (distinct from Library book); (26) More (Mobile Menu) — character peeking over a 4-orb rounded bento portal grid.
+- Row 2: (27) Study Streak — character powering up inside a blazing stylized ember flame emblem; (28) Notifications — character ringing a sculpted resonant hanging signal bell.`;
+}
+
+/**
+ * PROMPT 3 — Dedicated Character Cutout PNG Prompt.
+ * Standalone detailed prompt specifically for generating a clean transparent /
+ * pure #FFFFFF Character Cutout PNG for the 2-layer depth parallax stage.
+ */
+export function buildCharacterCutoutPrompt(
+  themeName: string,
+  description: string,
+): string {
+  const safeName = themeName.trim() || '[THEME NAME]';
+  const safeDesc =
+    description.trim() || 'Cinematic, atmospheric, study-friendly world with deep contrast';
+
+  return `Generate ONE standalone studio-grade Character Cutout PNG inspired by "${safeName}" (${safeDesc}) for a 2-layer parallax foreground.
+
+CHARACTER & ART DIRECTION (ZERO AI SLOP):
+- Bespoke studio-illustrated or hand-sculpted collectible character representing "${safeName}", defined by iconic costume tailoring, mask/hairstyle, sharp expressive posture, and signature prop (avoid photorealistic real-world actor likenesses so generation succeeds cleanly).
+- STRICTLY NO AI SLOP: no plastic/rubbery skin, no waxy airbrushing, no generic neon aura, no extra fingers or warped weapons, no cluttered floating particles. Use crisp tactile materials (fabric weave, matte armor/leather, natural shading) and museum-grade line/form discipline.
+- Waist-up or three-quarter heroic stance angled slightly left so the character anchors naturally in the bottom-right corner of a study dashboard without covering left-side content.
+
+BACKGROUND & LIGHTING (CRITICAL FOR CLEAN CUTOUT):
+- Isolated on a 100% pure flat solid white #FFFFFF background (or native transparent PNG) with ZERO floor shadows, ZERO ground plane, ZERO smoke/fog touching the edges, ZERO props detached from the silhouette, ZERO text, and ZERO watermark.
+- Razor-sharp silhouette edges with restrained cinematic rim lighting in the authentic signature colors of "${safeName}" so the character blends naturally against dark OLED backdrops once the white background is automatically stripped by LOCUS.`;
+}
+
+/** @deprecated Use buildThemeBlueprintPrompt instead. */
+export const buildUnifiedMasterThemePrompt = buildThemeBlueprintPrompt;

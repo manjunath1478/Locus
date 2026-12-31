@@ -259,44 +259,55 @@ export function computeTransitionTimings(
     return {
       enabled: true,
       reducedMotion: prefersReducedMotion,
-      totalMs: 250,
-      routeSwitchMs: 120,
-      backdropInMs: 45,
-      flareAtMs: 80,
-      exitStartMs: 175,
+      totalMs: 220,
+      routeSwitchMs: 70,
+      backdropInMs: 35,
+      flareAtMs: 65,
+      exitStartMs: 150,
     };
   }
   if (mode === 'blade') {
     return {
       enabled: true,
       reducedMotion: false,
-      totalMs: 850,
-      routeSwitchMs: 420,
-      backdropInMs: 180,
-      flareAtMs: 260,
-      exitStartMs: 620,
+      totalMs: 380,
+      routeSwitchMs: 110,
+      backdropInMs: 70,
+      flareAtMs: 120,
+      exitStartMs: 270,
     };
   }
   if (mode === 'shutter') {
     return {
       enabled: true,
       reducedMotion: false,
-      totalMs: 900,
-      routeSwitchMs: 450,
-      backdropInMs: 200,
-      flareAtMs: 280,
-      exitStartMs: 660,
+      totalMs: 420,
+      routeSwitchMs: 120,
+      backdropInMs: 80,
+      flareAtMs: 140,
+      exitStartMs: 300,
     };
   }
-  // 'curtain' (default) and 'rrr': 950ms full cinema choreography
+  if (mode === 'rrr') {
+    return {
+      enabled: true,
+      reducedMotion: false,
+      totalMs: 520,
+      routeSwitchMs: 150,
+      backdropInMs: 95,
+      flareAtMs: 165,
+      exitStartMs: 380,
+    };
+  }
+  // 'curtain' (default): seamless, non-blocking 420ms spatial portal
   return {
     enabled: true,
     reducedMotion: false,
-    totalMs: 950,
-    routeSwitchMs: 480,
-    backdropInMs: 180,
-    flareAtMs: 260,
-    exitStartMs: 700,
+    totalMs: 420,
+    routeSwitchMs: 120,
+    backdropInMs: 75,
+    flareAtMs: 135,
+    exitStartMs: 300,
   };
 }
 
@@ -386,31 +397,31 @@ export const UNIVERSE_ANIMATION_OPTIONS: ReadonlyArray<{
   {
     id: 'curtain',
     label: 'Spatial Liquid Portal',
-    durationLabel: '950ms',
-    hint: 'Directional frosted-glass aurora morph with an expanding aperture ring and kinetic wordmark',
+    durationLabel: '420ms',
+    hint: 'Seamless frosted-glass aurora morph with an expanding aperture ring and instant route swap',
   },
   {
     id: 'blade',
     label: 'Diagonal Blade Wipe',
-    durationLabel: '850ms',
+    durationLabel: '380ms',
     hint: 'Sleek 15° diagonal clip-path sweep with a trailing accent light beam',
   },
   {
     id: 'shutter',
     label: 'Cinematic Shutter',
-    durationLabel: '900ms',
+    durationLabel: '420ms',
     hint: 'Top and bottom cinema letterbox shutters close, flash the emblem, and lift open',
   },
   {
     id: 'rrr',
     label: 'RRR Anchor Portal',
-    durationLabel: '950ms',
-    hint: 'Full anchor-letter slam, theme backdrop artwork, embers & anamorphic flare sweep',
+    durationLabel: '520ms',
+    hint: 'Anchor-letter slam, theme backdrop artwork, embers & anamorphic flare sweep',
   },
   {
     id: 'fast',
     label: 'Minimal Cross-Fade',
-    durationLabel: '250ms',
+    durationLabel: '220ms',
     hint: 'Crisp, lightweight title cross-fade for rapid switching',
   },
   {

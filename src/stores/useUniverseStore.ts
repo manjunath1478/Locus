@@ -114,7 +114,7 @@ export const useUniverseStore = create<UniverseStoreState>((set, get) => ({
   animationMode: readStoredAnimationMode(),
   activeTransitionStyle: readStoredAnimationMode(),
   transitioningTo: null,
-  transitionDurationMs: 950,
+  transitionDurationMs: 420,
   transitionReducedMotion: false,
   transitionKey: 0,
 
@@ -253,6 +253,13 @@ export const useUniverseStore = create<UniverseStoreState>((set, get) => ({
       targetPath = '/batches';
     } else {
       targetPath = sanitizeStudyVibeRoute(state.lastStudyVibeRoute);
+    }
+
+    // Eagerly pre-warm the destination route chunk so Suspense never stalls mid-switch
+    if (target === 'batchify') {
+      void import('@/pages/Batches').catch(() => {});
+    } else {
+      void import('@/pages/Dashboard').catch(() => {});
     }
 
     const timings = computeTransitionTimings(

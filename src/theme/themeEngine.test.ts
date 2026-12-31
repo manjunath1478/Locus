@@ -182,20 +182,25 @@ test('iconRegistry exposes exact 12 active Dock slots and binds all 9 themes str
   }
 });
 
-test('customThemeEngine interpolates synced 12-Dock prompt, resolves aliases, strips exterior white, and round-trips .zip packs', async () => {
-  const prompt = buildCustomIconPrompt('Interstellar', '#38bdf8', '#f59e0b');
-  assert.ok(prompt.includes('inspired by Interstellar'));
-  assert.ok(prompt.includes('#38BDF8 and #F59E0B'));
+test('customThemeEngine builds color-free character-infused 28-icon prompts, resolves aliases, strips exterior white, and round-trips .zip packs', async () => {
+  const prompt = buildCustomIconPrompt('Interstellar', 'Cosmic black hole horizon');
+  assert.ok(prompt.includes('inspired by "Interstellar"'));
+  assert.equal(prompt.includes('#38BDF8'), false);
   assert.ok(prompt.includes('4 columns by 3 rows grid of 12 separate'));
-  assert.ok(prompt.includes('Study Schedule calendar-clock'));
-  assert.ok(prompt.includes('Daily Habits flame/ring'));
-  assert.ok(prompt.includes('Pinned Sticky Note card'));
+  assert.ok(prompt.includes('CHARACTER RULE'));
+  assert.ok(prompt.includes('astronomical calendar dial'));
+  assert.ok(prompt.includes('botanical sprout'));
+  assert.ok(prompt.includes('folded corner memo note'));
 
   assert.equal(matchIconFileName('icons/dashboard.webp'), 'dashboard');
   assert.equal(matchIconFileName('03_planner.png'), 'planner');
   assert.equal(matchIconFileName('schedule.webp'), 'planner');
   assert.equal(matchIconFileName('study-planner.png'), 'planner');
   assert.equal(matchIconFileName('habit.webp'), 'habits');
+  assert.equal(matchIconFileName('streak.webp'), 'streak');
+  assert.equal(matchIconFileName('bell.png'), 'notifications');
+  assert.equal(matchIconFileName('menu.png'), 'more');
+  assert.equal(matchIconFileName('study-group.png'), 'study');
   assert.equal(matchIconFileName('sticky.png'), 'sticky-walls');
   assert.equal(matchIconFileName('stickies.webp'), 'sticky-walls');
   assert.equal(matchIconFileName('notes-wall.png'), 'sticky-walls');

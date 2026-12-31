@@ -682,7 +682,6 @@ export function MinimalGeometricGlyph({
       );
 
     case 'focus':
-    case 'study':
       return (
         <svg
           width={size}
@@ -705,6 +704,74 @@ export function MinimalGeometricGlyph({
           />
           <path d="M9.5 2.75H14.5M12 2.75V5.25" />
           <path d="M12 9.25V13L14.5 14.5" />
+        </svg>
+      );
+
+    case 'study':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={className}
+        >
+          <path
+            d="M2.5 9.5L12 4.75L21.5 9.5L12 14.25L2.5 9.5Z"
+            fill="currentColor"
+            fillOpacity={0.16}
+          />
+          <path d="M6 11.25V16.25C6 17.75 8.7 19.25 12 19.25C15.3 19.25 18 17.75 18 16.25V11.25" />
+          <path d="M21.5 9.5V15" />
+        </svg>
+      );
+
+    case 'more':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={className}
+        >
+          <rect x="4" y="4" width="6.5" height="6.5" rx="1.75" fill="currentColor" fillOpacity={0.16} />
+          <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.75" fill="currentColor" fillOpacity={0.16} />
+          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.75" fill="currentColor" fillOpacity={0.16} />
+          <circle cx="16.75" cy="16.75" r="3.25" fill="currentColor" fillOpacity={0.22} />
+        </svg>
+      );
+
+    case 'notifications':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={className}
+        >
+          <path
+            d="M18 9.25A6 6 0 0 0 6 9.25C6 14.5 3.75 16.25 3.75 16.25H20.25C20.25 16.25 18 14.5 18 9.25Z"
+            fill="currentColor"
+            fillOpacity={0.16}
+          />
+          <path d="M10.25 19.5A2 2 0 0 0 13.75 19.5" />
         </svg>
       );
 

@@ -122,35 +122,35 @@ test('getUniverseWordmarkSpec returns RRR hero anchor letters B and Y', () => {
 test('computeTransitionTimings respects rrr, curtain, blade, shutter, fast, off, and reduced-motion', () => {
   const rrr = computeTransitionTimings('rrr', false);
   assert.equal(rrr.enabled, true);
-  assert.equal(rrr.totalMs, 950);
-  assert.equal(rrr.routeSwitchMs, 480);
-  assert.equal(rrr.flareAtMs, 260);
+  assert.equal(rrr.totalMs, 520);
+  assert.equal(rrr.routeSwitchMs, 150);
+  assert.equal(rrr.flareAtMs, 165);
   assert.equal(rrr.reducedMotion, false);
 
   const curtain = computeTransitionTimings('curtain', false);
   assert.equal(curtain.enabled, true);
-  assert.equal(curtain.totalMs, 950);
+  assert.equal(curtain.totalMs, 420);
 
   const blade = computeTransitionTimings('blade', false);
-  assert.equal(blade.totalMs, 850);
+  assert.equal(blade.totalMs, 380);
 
   const shutter = computeTransitionTimings('shutter', false);
-  assert.equal(shutter.totalMs, 900);
+  assert.equal(shutter.totalMs, 420);
 
   const fast = computeTransitionTimings('fast', false);
   assert.equal(fast.enabled, true);
-  assert.equal(fast.totalMs, 250);
-  assert.equal(fast.routeSwitchMs, 120);
+  assert.equal(fast.totalMs, 220);
+  assert.equal(fast.routeSwitchMs, 70);
 
   const off = computeTransitionTimings('off', false);
   assert.equal(off.enabled, false);
   assert.equal(off.totalMs, 0);
 
-  // OS prefers-reduced-motion gracefully uses a gentle 250ms crossfade
+  // OS prefers-reduced-motion gracefully uses a gentle 220ms crossfade
   const reduced = computeTransitionTimings('rrr', true);
   assert.equal(reduced.enabled, true);
   assert.equal(reduced.reducedMotion, true);
-  assert.equal(reduced.totalMs, 250);
+  assert.equal(reduced.totalMs, 220);
 });
 
 test('resolveUniversePalette and THEME_TRANSITION_ASSETS map every built-in theme cleanly', () => {

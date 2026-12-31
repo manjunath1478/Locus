@@ -4,6 +4,7 @@ import { sentences, cancelVoice, cleanFlow } from './voiceEngine';
 import { runCommand } from './commandRegistry';
 import { transactional, previewAction } from './automation';
 import { poses } from '@/components/lumi/LumiAvatar';
+import { useCommandStore } from '@/stores/useCommandStore';
 const draft: Course = {
   title: 'DSA',
   lessons: Array.from({ length: 451 }, (_, i) => ({
@@ -121,7 +122,13 @@ it('waits for Apply, supports undo, and rolls back partial writes', async () => 
   expect(undo).toHaveBeenCalledTimes(2);
 });
 it('resolves "all" workspace cleanly instead of failing on workspace selection during reschedule preview', async () => {
-  await expect(previewAction('reschedule overdue tasks')).rejects.toThrow(
-    /No matching study material/i,
-  );
+  const prevTasks = useCommandStore.getState().tasksById;
+  useCommandStore.setState({ tasksById: {} });
+  try {
+    await expect(previewAction('reschedule overdue tasks')).rejects.toThrow(
+      /No matching study material/i,
+    );
+  } finally {
+    useCommandStore.setState({ tasksById: prevTasks });
+  }
 });

@@ -143,10 +143,10 @@ export function TopHud({
         {/* Single-Row 3-Zone Top Bar (48px / h-12 on both mobile & desktop) */}
         <div
           data-testid="top-hud-grid"
-          className="flex h-12 w-full items-center justify-between gap-1.5 px-2 sm:gap-2 sm:px-4 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-3"
+          className="flex h-12 w-full items-center justify-between gap-1.5 px-2 sm:gap-2 sm:px-3 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:gap-2 lg:gap-3 lg:px-4"
         >
           {/* Left Zone: Sidebar Toggle + Single LOCUS Brand + Universe Segmented Switcher */}
-          <div className="flex min-w-0 shrink-0 items-center gap-1.5 justify-self-start sm:gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 justify-self-start sm:gap-2">
             {onToggleSidebar ? (
               <button
                 type="button"
@@ -167,14 +167,14 @@ export function TopHud({
               className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1 py-0.5 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]"
             >
               <LocusBrandMark size={22} />
-              <span className="hidden font-display text-sm font-semibold tracking-tight text-[var(--text-primary)] sm:inline">
+              <span className="hidden font-display text-sm font-semibold tracking-tight text-[var(--text-primary)] lg:inline">
                 LOCUS
               </span>
             </Link>
 
             <span
               aria-hidden="true"
-              className="hidden h-3.5 w-px shrink-0 bg-[var(--border-subtle)] sm:block"
+              className="hidden h-3.5 w-px shrink-0 bg-[var(--border-subtle)] lg:block"
             />
 
             {/* Universe Segmented Switcher (StudyVibe | Batchify) */}
@@ -195,9 +195,15 @@ export function TopHud({
                 role="tab"
                 aria-selected={!inBatchify}
                 data-testid="universe-tab-studyvibe"
+                onMouseEnter={() => {
+                  void import('@/pages/Dashboard').catch(() => {});
+                }}
+                onFocus={() => {
+                  void import('@/pages/Dashboard').catch(() => {});
+                }}
                 onClick={() => handleSelectUniverse('studyvibe')}
                 className={cn(
-                  'relative inline-flex h-7 items-center rounded-full px-1.5 text-[10.5px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3 sm:text-[11.5px]',
+                  'relative inline-flex h-7 items-center rounded-full px-2 text-[10.5px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] lg:px-3 lg:text-[11.5px]',
                   !inBatchify
                     ? 'font-semibold text-[var(--accent-primary)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_25%,transparent)]'
                     : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-pill-active)]',
@@ -218,9 +224,15 @@ export function TopHud({
                 role="tab"
                 aria-selected={inBatchify}
                 data-testid="universe-tab-batchify"
+                onMouseEnter={() => {
+                  void import('@/pages/Batches').catch(() => {});
+                }}
+                onFocus={() => {
+                  void import('@/pages/Batches').catch(() => {});
+                }}
                 onClick={() => handleSelectUniverse('batchify')}
                 className={cn(
-                  'relative inline-flex h-7 items-center rounded-full px-1.5 text-[10.5px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:px-3 sm:text-[11.5px]',
+                  'relative inline-flex h-7 items-center rounded-full px-2 text-[10.5px] whitespace-nowrap transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] lg:px-3 lg:text-[11.5px]',
                   inBatchify
                     ? 'font-semibold text-[var(--accent-primary)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_25%,transparent)]'
                     : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-pill-active)]',
