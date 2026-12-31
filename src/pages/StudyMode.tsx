@@ -609,7 +609,7 @@ export default function StudyModePage() {
               <nav
                 data-testid="study-allowed-tools-dock"
                 aria-label="Study Mode allowed modules"
-                className="locus-overlay-safe no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1.5"
+                className="locus-overlay-safe flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl p-1.5 @[640px]:flex-nowrap @[640px]:rounded-full"
               >
                 {STUDY_MODULES.filter((mod) =>
                   visibleSwitcherModules.includes(mod.id),

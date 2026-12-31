@@ -157,6 +157,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Defer assets/icons/audio/media already owned by Workbox registerRoute handlers
+  if (
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/assets/') ||
+      url.pathname.startsWith('/icons/themes/') ||
+      url.pathname.startsWith('/audio/') ||
+      /\.(?:wav|mp3|ogg|m4a|webp|png|jpg|jpeg|svg)$/i.test(url.pathname))
+  ) {
+    return;
+  }
+
   // Navigation fallback for SPA routes
   if (request.mode === 'navigate') {
     event.respondWith(

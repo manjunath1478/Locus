@@ -24,37 +24,104 @@ function devAiProxyPlugin(): Plugin {
       server.middlewares.use('/api/dev-youtube-meta', async (req, res) => {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
-        if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ ok: false, reason: 'METHOD_NOT_ALLOWED' })); return; }
+        let parsed: unknown;
         try {
           let raw = '';
           for await (const chunk of req) {
             raw += chunk;
-            if (raw.length > 2048) { res.statusCode = 413; res.end(); return; }
+            if (raw.length > 2048) { res.statusCode = 413; res.end(JSON.stringify({ ok: false, reason: 'PAYLOAD_TOO_LARGE' })); return; }
           }
-          res.end(JSON.stringify(await youtubeMeta(JSON.parse(raw), models.YOUTUBE_API_KEY)));
+          parsed = JSON.parse(raw);
         } catch {
           res.statusCode = 400;
-          res.end(JSON.stringify({ok:false,reason:'INVALID_REQUEST'}));
+          res.end(JSON.stringify({ ok: false, reason: 'INVALID_REQUEST' }));
+          return;
+        }
+        const payload = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+        const validVideoMeta =
+          payload?.action === 'video-meta' &&
+          typeof payload.videoId === 'string' &&
+          /^[\w-]{11}$/.test(payload.videoId);
+        const validPlaylistDiff =
+          payload?.action === 'playlist-diff' &&
+          typeof payload.playlistId === 'string' &&
+          /^[\w-]{10,64}$/.test(payload.playlistId);
+        if (!payload || (!validVideoMeta && !validPlaylistDiff)) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ ok: false, reason: 'INVALID_REQUEST' }));
+          return;
+        }
+        try {
+          res.end(JSON.stringify(await youtubeMeta(payload, models.YOUTUBE_API_KEY)));
+        } catch {
+          res.statusCode = 502;
+          res.end(JSON.stringify({ ok: false, reason: 'YOUTUBE_UNAVAILABLE' }));
         }
       });
       server.middlewares.use('/api/dev-ai-proxy', async (req, res) => {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         if (req.method === 'OPTIONS') { res.statusCode = 200; res.end('{}'); return; }
         if (req.method !== 'POST') { res.statusCode = 405; res.end('{"error":"Method not allowed."}'); return; }
-        if (!apiKey) { res.statusCode = 503; res.end('{"error":"NVIDIA AI is not configured for local development."}'); return; }
+        const MAX_DEV_AI_BYTES = 256 * 1024;
+        let body: {
+          messages?: Array<{ role: string; content: unknown }>;
+          temperature?: number;
+          max_tokens?: number;
+          stream?: boolean;
+          mode?: string; voice?: boolean; voiceLang?: 'en' | 'hinglish' | 'kanglish' | 'hi' | 'kn';
+        };
         try {
           const chunks: Buffer[] = [];
-          for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-            messages?: Array<{ role: string; content: unknown }>;
-            temperature?: number;
-            max_tokens?: number;
-            stream?: boolean;
-            mode?: string; voice?: boolean; voiceLang?: 'en' | 'hinglish' | 'kanglish' | 'hi' | 'kn';
-          };
-          if (!Array.isArray(body.messages) || !body.messages.length) {
-            res.statusCode = 400; res.end('{"error":"At least one message is required."}'); return;
+          let totalBytes = 0;
+          for await (const chunk of req) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            totalBytes += buf.byteLength;
+            if (totalBytes > MAX_DEV_AI_BYTES) {
+              res.statusCode = 413;
+              res.end('{"error":"Request body too large."}');
+              return;
+            }
+            chunks.push(buf);
           }
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            res.statusCode = 400;
+            res.end('{"error":"Invalid request."}');
+            return;
+          }
+          body = parsed as typeof body;
+        } catch {
+          res.statusCode = 400;
+          res.end('{"error":"Invalid JSON request body."}');
+          return;
+        }
+        if (!Array.isArray(body.messages) || !body.messages.length) {
+          res.statusCode = 400;
+          res.end('{"error":"At least one message is required."}');
+          return;
+        }
+        const invalidMsg = body.messages.some((m) => {
+          if (!m || typeof m !== 'object' || !['user', 'system', 'assistant'].includes(m.role)) return true;
+          if (typeof m.content === 'string') return false;
+          if (!Array.isArray(m.content)) return true;
+          return m.content.some((part) => {
+            if (!part || typeof part !== 'object') return true;
+            const p = part as { type?: string; text?: unknown; image_url?: { url?: unknown } };
+            return p.type === 'text'
+              ? typeof p.text !== 'string'
+              : p.type !== 'image_url' || typeof p.image_url?.url !== 'string';
+          });
+        });
+        if (invalidMsg) {
+          res.statusCode = 400;
+          res.end('{"error":"Invalid message."}');
+          return;
+        }
+        if (!apiKey) { res.statusCode = 503; res.end('{"error":"NVIDIA AI is not configured for local development."}'); return; }
+        try {
           const route = lane(body, key=>models[key]);
   const system = body.messages.filter((m) => m.role === 'system')
             .map((m) => typeof m.content === 'string' ? m.content : '')
@@ -188,9 +255,6 @@ function resolveManualChunk(id: string): string | undefined {
   }
   if (id.includes('/node_modules/monaco-editor/esm/vs/language/')) {
     return 'vendor-monaco-langsvc';
-  }
-  if (id.includes('/node_modules/monaco-editor/esm/vs/editor/contrib/')) {
-    return 'vendor-monaco-contrib';
   }
   if (id.includes('/node_modules/monaco-editor/')) {
     return 'vendor-monaco';

@@ -46,30 +46,11 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  if (!vapidPublicKey || !vapidPrivateKey) {
-    return new Response(
-      JSON.stringify({ ok: false, skipped: true, reason: 'Push keys not configured' }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
-    );
-  }
-
-  webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
-
   const admin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false },
   });
 
-  let body: { testOnly?: boolean } = {};
-  try {
-    body = (await req.json()) as { testOnly?: boolean };
-  } catch {
-    body = {};
-  }
-
-  // Authorize either via CRON_SECRET (scheduled dispatch) or authenticated user JWT (testOnly)
+  // Authorize BEFORE checking push key configuration so unauthenticated callers always get 401
   const providedCronSecret = req.headers.get('x-cron-secret') ?? '';
   const isCronAuthorized = Boolean(cronSecret && providedCronSecret === cronSecret);
 
@@ -91,6 +72,25 @@ Deno.serve(async (req: Request) => {
       });
     }
     targetUserId = userData.user.id;
+  }
+
+  if (!vapidPublicKey || !vapidPrivateKey) {
+    return new Response(
+      JSON.stringify({ ok: false, skipped: true, reason: 'Push keys not configured' }),
+      {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
+    );
+  }
+
+  webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+
+  let body: { testOnly?: boolean } = {};
+  try {
+    body = (await req.json()) as { testOnly?: boolean };
+  } catch {
+    body = {};
   }
 
   const query = admin
