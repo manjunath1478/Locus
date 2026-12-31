@@ -10,6 +10,7 @@ import {
   Download,
   Flame,
   Info,
+  Code2,
   ListChecks,
   Loader2,
   Play,
@@ -43,7 +44,9 @@ import {
 } from '@/lib/batchifyEngine';
 import { cn } from '@/lib/utils';
 import { formatTimestamp } from '@/lib/youtube';
+import { BUILTIN_DSA_SHEETS } from '@/data/dsaSheetsCatalog';
 import { useBatchStore } from '@/stores/useBatchStore';
+import { useDsaSheetStore } from '@/stores/useDsaSheetStore';
 import { useCountdownStore } from '@/stores/useCountdownStore';
 import { useThemeStore } from '@/stores/useThemeStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
@@ -82,6 +85,12 @@ export default function BatchesPage() {
   const dismissSyncError = useBatchStore((s) => s.dismissSyncError);
 
   const countdowns = useCountdownStore((s) => s.items);
+  const dsaProgressByProblemId = useDsaSheetStore((s) => s.progressByProblemId);
+  const dsaA2zSheet = BUILTIN_DSA_SHEETS[0];
+  const dsaSolvedCount = useMemo(
+    () => dsaA2zSheet.problemIds.filter((id) => dsaProgressByProblemId[id]?.solved).length,
+    [dsaA2zSheet.problemIds, dsaProgressByProblemId],
+  );
 
   const effectiveTheme = useThemeStore((s) => s.themeOverride ?? s.themeId);
   const sfxOn = useThemeStore((s) => s.sfxOn);
@@ -656,6 +665,46 @@ export default function BatchesPage() {
           </button>
         </div>
       </header>
+
+      {/* Dedicated Striver's A2Z DSA Sheet Entry Card */}
+      <section
+        aria-label="Striver's A2Z DSA Sheet"
+        data-testid="batches-striver-sheet-card"
+        className="mb-6"
+      >
+        <Link
+          to="/batches/sheets"
+          search={{}}
+          className="apple-grouped-surface group flex flex-col justify-between gap-3 rounded-locus-lg border border-[var(--border-subtle)] px-4 py-3.5 transition hover:border-[var(--accent-primary)]/50 sm:flex-row sm:items-center sm:px-5"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-locus-md bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+              <Code2 className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] sm:text-base">
+                  Striver&apos;s A2Z DSA Sheet
+                </h2>
+                <span className="inline-flex items-center rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                  20 Modules · Blind 75 · LeetCode
+                </span>
+              </div>
+              <p className="truncate text-xs text-[var(--text-secondary)]">
+                Brute → Better → Optimal notes, LocusPlayer tutorials, Code Studio &amp; Revision Queue sync.
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
+            <span className="font-mono text-xs font-semibold tabular-nums text-[var(--text-muted)]">
+              {dsaSolvedCount}/{dsaA2zSheet.problemIds.length} solved
+            </span>
+            <span className="inline-flex h-8 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-semibold text-[var(--text-primary)] transition group-hover:border-[var(--accent-primary)] group-hover:text-[var(--accent-primary)]">
+              Open Sheet →
+            </span>
+          </div>
+        </Link>
+      </section>
 
       {/* Cinematic Hero Spotlight (Continue Watching) */}
       {showHero && heroBatch ? (
