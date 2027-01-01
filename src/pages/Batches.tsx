@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FileAudio,
   Flame,
   Info,
   ListChecks,
@@ -24,6 +25,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { BatchCard } from '@/components/batches/BatchCard';
 import { getBatchMetrics } from '@/components/batches/batchHubMetrics';
+import { AudioLectureTranscriberModal } from '@/components/audio/AudioLectureTranscriberModal';
 import { SmartCurriculumModal } from '@/components/batches/SmartCurriculumModal';
 import { UltraProMaxCourseImportModal } from '@/components/batches/UltraProMaxCourseImportModal';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -45,6 +47,7 @@ import { cn } from '@/lib/utils';
 import { formatTimestamp } from '@/lib/youtube';
 import { useBatchStore } from '@/stores/useBatchStore';
 import { useCountdownStore } from '@/stores/useCountdownStore';
+import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useThemeStore } from '@/stores/useThemeStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { EASE_SCREENPLAY } from '@/theme/motion';
@@ -90,6 +93,8 @@ export default function BatchesPage() {
   const [statusFilter, setStatusFilter] = useState<BatchStatusFilter>('all');
   const [showOtherWorkspaces, setShowOtherWorkspaces] = useState(false);
   const [aiImportOpen, setAiImportOpen] = useState(false);
+  const [audioTranscriberOpen, setAudioTranscriberOpen] = useState(false);
+  const createMarkdownNote = useLibraryStore((s) => s.createMarkdownNote);
   const [curriculumBatchId, setCurriculumBatchId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -492,6 +497,13 @@ export default function BatchesPage() {
       icon: <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />,
       testId: 'open-ai-import-batches-btn',
       onSelect: () => setAiImportOpen(true),
+    },
+    {
+      id: 'transcribe-audio-lecture',
+      label: 'Transcribe Audio Lecture (TinyASR)',
+      icon: <FileAudio className="h-3.5 w-3.5" aria-hidden="true" />,
+      testId: 'open-audio-transcriber-batches-btn',
+      onSelect: () => setAudioTranscriberOpen(true),
     },
     {
       id: 'toggle-auto-advance',
@@ -1329,6 +1341,23 @@ export default function BatchesPage() {
         }}
         batch={curriculumTargetBatch}
         videos={curriculumTargetBatch ? (videosByBatch[curriculumTargetBatch.id] ?? []) : []}
+      />
+
+      <AudioLectureTranscriberModal
+        open={audioTranscriberOpen}
+        onClose={() => setAudioTranscriberOpen(false)}
+        defaultContextTitle={activeWorkspace?.name ? `${activeWorkspace.name} Lecture` : ''}
+        onSaveToNotes={async ({ title, content }) => {
+          await createMarkdownNote({
+            title,
+            folderId: null,
+            workspaceIds: activeWorkspace ? [activeWorkspace.id] : [],
+            contentMd: content,
+            openImmediately: false,
+          });
+          pushSmartToast('Lecture transcript saved to Library Notes', 'success');
+          setAudioTranscriberOpen(false);
+        }}
       />
     </div>
   );

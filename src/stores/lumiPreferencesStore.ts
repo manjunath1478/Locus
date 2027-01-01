@@ -237,7 +237,7 @@ export function clampSpeechRate(rate: number): number {
   return Math.max(0.9, Math.min(1.5, Math.round(rate * 100) / 100));
 }
 
-export type LumiVoiceSttEngine = 'browser' | 'livekit';
+export type LumiVoiceSttEngine = 'tinyasr' | 'browser' | 'livekit';
 
 export const companionModes = ['Co-Pilot', 'Motivate', 'Wellbeing', 'Support'] as const;
 export type CompanionMode = (typeof companionModes)[number];
@@ -258,6 +258,7 @@ export interface LumiPreferencesState {
   autoSpeakReplies: boolean;
   studioVoiceEnabled: boolean;
   voiceSttEngine: LumiVoiceSttEngine;
+  tinyAsrPromptDismissed: boolean;
   preferredVoiceUri: string;
   preferredVoicesByLang: Partial<Record<LumiVoiceLanguageId, string>>;
 
@@ -271,6 +272,7 @@ export interface LumiPreferencesState {
   setAutoSpeakReplies: (enabled: boolean) => void;
   setStudioVoiceEnabled: (enabled: boolean) => void;
   setVoiceSttEngine: (engine: LumiVoiceSttEngine) => void;
+  setTinyAsrPromptDismissed: (dismissed: boolean) => void;
   setPause: (pause: number) => void;
   setPreferredVoiceUri: (uri: string) => void;
   setPreferredVoiceForLang: (lang: LumiVoiceLanguageId, uri: string) => void;
@@ -293,7 +295,8 @@ const DEFAULT_PREFS = {
   speechRate: 1.05,
   autoSpeakReplies: false,
   studioVoiceEnabled: true,
-  voiceSttEngine: 'browser' as LumiVoiceSttEngine,
+  voiceSttEngine: 'tinyasr' as LumiVoiceSttEngine,
+  tinyAsrPromptDismissed: false,
   preferredVoiceUri: '',
   preferredVoicesByLang: {} as Partial<Record<LumiVoiceLanguageId, string>>,
 };
@@ -315,6 +318,7 @@ export const useLumiPreferencesStore = create<LumiPreferencesState>()(
       setAutoSpeakReplies: (autoSpeakReplies) => set({ autoSpeakReplies }),
       setStudioVoiceEnabled: (studioVoiceEnabled) => set({ studioVoiceEnabled }),
       setVoiceSttEngine: (voiceSttEngine) => set({ voiceSttEngine }),
+      setTinyAsrPromptDismissed: (tinyAsrPromptDismissed) => set({ tinyAsrPromptDismissed }),
       setPause: (pause) => set({ pause }),
       setPreferredVoiceUri: (preferredVoiceUri) => set({ preferredVoiceUri }),
       setPreferredVoiceForLang: (lang, uri) =>

@@ -22,6 +22,18 @@ import {
   getAllCachedPiperPacks,
   type PiperPackId,
 } from '@/lib/lumi/piperVoiceEngine';
+import {
+  ensureTinyAsrPackReady,
+  markTinyAsrPackEvicted,
+} from '@/lib/lumi/tinyAsrEngine';
+import {
+  TINYASR_LANGUAGE_PACKS,
+  deleteTinyAsrPack,
+  getAllCachedTinyAsrPacks,
+  isTinyAsrSupportedInBrowser,
+  type TinyAsrDownloadProgress,
+  type TinyAsrPackId,
+} from '@/lib/lumi/tinyAsrPacks';
 import { checkTtsVoiceAvailability, getRankedVoicesForLanguage } from '@/lib/lumi/voiceEngine';
 import { cn } from '@/lib/utils';
 import {
@@ -72,6 +84,17 @@ export function LumiCustomizerDrawer({ onBack, onTestVoice }: LumiCustomizerDraw
   const [downloadingPack, setDownloadingPack] = useState<PiperPackId | null>(null);
   const [downloadPct, setDownloadPct] = useState<number>(0);
   const [packError, setPackError] = useState<string | null>(null);
+  const [tinyAsrPacks, setTinyAsrPacks] = useState<Record<TinyAsrPackId, boolean>>({
+    'en-ru-uk': false,
+    'hi-mr-ur': false,
+    'ta-te-kn-ml': false,
+    'gu-bn-pa-si-or-as': false,
+  });
+  const [downloadingAsrPack, setDownloadingAsrPack] = useState<TinyAsrPackId | null>(null);
+  const [asrProgress, setAsrProgress] = useState<TinyAsrDownloadProgress | null>(null);
+  const [asrError, setAsrError] = useState<string | null>(null);
+  const [showMoreAsrPacks, setShowMoreAsrPacks] = useState(false);
+  const tinyAsrSupported = isTinyAsrSupportedInBrowser();
   const { requestDelete, dialogProps } = useDeleteConfirmation();
 
   const auraMeta = getAuraMeta(aura);
@@ -93,7 +116,39 @@ export function LumiCustomizerDrawer({ onBack, onTestVoice }: LumiCustomizerDraw
 
   useEffect(() => {
     void getAllCachedPiperPacks().then(setPackStatus);
+    void getAllCachedTinyAsrPacks().then(setTinyAsrPacks);
   }, []);
+
+  const handleDownloadAsrPack = async (id: TinyAsrPackId) => {
+    if (downloadingAsrPack) return;
+    setDownloadingAsrPack(id);
+    setAsrProgress({ percent: 2, stage: 'runtime', label: 'Starting TinyASR download…' });
+    setAsrError(null);
+    try {
+      await ensureTinyAsrPackReady(id, (prog) => setAsrProgress(prog));
+      const updated = await getAllCachedTinyAsrPacks();
+      setTinyAsrPacks(updated);
+    } catch (err) {
+      setAsrError(err instanceof Error ? err.message : 'TinyASR download failed');
+    } finally {
+      setDownloadingAsrPack(null);
+    }
+  };
+
+  const handleDeleteAsrPack = (id: TinyAsrPackId) => {
+    const label = TINYASR_LANGUAGE_PACKS.find((pk) => pk.id === id)?.label ?? id;
+    requestDelete({
+      title: 'Delete TinyASR offline speech pack?',
+      description: `Remove the cached "${label}" offline speech recognition pack from this device?`,
+      confirmLabel: 'Delete Cache',
+      onConfirm: async () => {
+        await deleteTinyAsrPack(id);
+        markTinyAsrPackEvicted(id);
+        const updated = await getAllCachedTinyAsrPacks();
+        setTinyAsrPacks(updated);
+      },
+    });
+  };
 
   const handleDownloadPack = async (id: PiperPackId) => {
     if (downloadingPack) return;
@@ -479,6 +534,107 @@ export function LumiCustomizerDrawer({ onBack, onTestVoice }: LumiCustomizerDraw
                   />
                 </button>
               </div>
+            </div>
+
+            {/* Primary Offline Speech Recognition (TinyASR · ~32 MB) */}
+            <div
+              data-testid="lumi-tinyasr-packs-section"
+              className="space-y-2 rounded-locus-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+                    Offline Speech Recognition (TinyASR)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    p.setVoiceSttEngine(p.voiceSttEngine === 'tinyasr' ? 'browser' : 'tinyasr')
+                  }
+                  className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  {p.voiceSttEngine === 'tinyasr' ? 'Primary: TinyASR' : 'Mode: Browser'}
+                </button>
+              </div>
+              <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                32 MB on-device speech-to-text (WASM SIMD). Powers Lumi voice, Notes dictation &amp; Lecture Transcriber offline.
+              </p>
+              {!tinyAsrSupported ? (
+                <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                  WebAssembly SIMD is unavailable in this browser — using standard browser speech recognition.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {TINYASR_LANGUAGE_PACKS.filter((pk) => pk.pinned || showMoreAsrPacks).map((pack) => {
+                    const isCached = tinyAsrPacks[pack.id];
+                    const isBusy = downloadingAsrPack === pack.id;
+                    return (
+                      <div
+                        key={pack.id}
+                        className="flex items-center justify-between gap-2 rounded-locus-sm border border-[var(--border-subtle)] px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[11px] font-medium text-[var(--text-primary)]">
+                            {pack.label}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)]">
+                            {isBusy && asrProgress
+                              ? `${asrProgress.label}`
+                              : isCached
+                                ? 'Ready · Offline primary'
+                                : `${pack.sizeHint} · ${pack.languagesLabel}`}
+                          </div>
+                          {isBusy && asrProgress && (
+                            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-pill-track)]">
+                              <div
+                                className="h-full transition-all duration-150"
+                                style={{
+                                  width: `${Math.max(4, asrProgress.percent)}%`,
+                                  backgroundColor: auraMeta.primary,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        {isCached ? (
+                          <button
+                            type="button"
+                            data-testid={`tinyasr-delete-${pack.id}`}
+                            onClick={() => handleDeleteAsrPack(pack.id)}
+                            className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 px-2 py-0.5 text-[10px] font-semibold text-rose-500 hover:bg-rose-500/10"
+                          >
+                            <Trash2 className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>Delete</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(downloadingAsrPack)}
+                            data-testid={`tinyasr-download-${pack.id}`}
+                            onClick={() => void handleDownloadAsrPack(pack.id)}
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-strong)] disabled:opacity-45"
+                          >
+                            <Download className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>Install</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreAsrPacks((v) => !v)}
+                    className="text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                  >
+                    {showMoreAsrPacks
+                      ? 'Hide extra Indian languages'
+                      : '+ More Indian languages (Bengali, Punjabi, Gujarati, Odia, Assamese)'}
+                  </button>
+                </div>
+              )}
+              {asrError && <p className="text-xs text-rose-700 dark:text-rose-300">{asrError}</p>}
             </div>
 
             {/* Offline Piper Voice Packs (On-Demand Browser Cache Only) */}

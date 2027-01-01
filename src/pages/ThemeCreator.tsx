@@ -36,7 +36,6 @@ import {
   buildBackgroundAndIconsPrompt,
   buildCharacterCutoutPrompt,
   buildThemeBlueprintPrompt,
-  CINEMA_DESKTOP_ANCHORS,
   CINEMA_FX_PRESETS,
   CINEMA_MOBILE_ANCHORS,
   CINEMA_PAGE_META,
@@ -45,7 +44,6 @@ import {
   normalizeCinemaSceneRecipe,
   parseCinemaSceneRecipeInput,
   parsePastedHexPalette,
-  type CinemaDesktopAnchor,
   type CinemaMobileAnchor,
   type CinemaPageKey,
   type CinemaSceneRecipe,
@@ -1197,33 +1195,38 @@ export function ThemeCreatorPage() {
                 </label>
               </div>
 
-              {/* Desktop & Mobile Character Anchors */}
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
+              {/* Desktop Cursor Companion Size & Mobile Corner Anchor */}
+              <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
-                    Desktop Character Anchor
-                  </label>
-                  <select
-                    value={sceneRecipe.characterDesktopAnchor}
+                  <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+                    <span>Desktop Cursor Companion Size</span>
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {Math.round(Math.max(32, Math.min(64, 44 * sceneRecipe.characterScale)))}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.73}
+                    max={1.45}
+                    step={0.05}
+                    value={sceneRecipe.characterScale}
                     onChange={(e) =>
                       setSceneRecipe((prev) => ({
                         ...prev,
-                        characterDesktopAnchor: e.target.value as CinemaDesktopAnchor,
+                        characterScale: Number(e.target.value),
                       }))
                     }
-                    className="h-9 w-full rounded-locus-sm border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
-                  >
-                    {CINEMA_DESKTOP_ANCHORS.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </select>
+                    className="h-9 w-full cursor-pointer accent-[var(--accent-primary)]"
+                    aria-label="Desktop cursor companion size"
+                  />
+                  <p className="text-[10px] leading-snug text-[var(--text-muted)]">
+                    Follows your mouse on desktop and jumps with sparkles on wins.
+                  </p>
                 </div>
 
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
-                    Mobile Character Anchor
+                    Mobile Corner Companion
                   </label>
                   <select
                     value={sceneRecipe.characterMobileAnchor}
@@ -1241,6 +1244,9 @@ export function ThemeCreatorPage() {
                       </option>
                     ))}
                   </select>
+                  <p className="mt-1 text-[10px] leading-snug text-[var(--text-muted)]">
+                    Compact corner buddy on touch devices (no cursor chase).
+                  </p>
                 </div>
               </div>
 
@@ -1317,30 +1323,30 @@ export function ThemeCreatorPage() {
                 {characterPreviewUrl ? (
                   <img
                     src={characterPreviewUrl}
-                    alt="Character layer preview"
+                    alt="Character companion preview"
                     className={cn(
-                      'absolute w-auto object-contain drop-shadow-2xl',
+                      'absolute object-contain drop-shadow-2xl',
                       mobilePreview
                         ? {
                             hidden: 'hidden',
-                            'bottom-right': 'bottom-0 right-2',
-                            'top-right': 'top-0 right-2',
-                            'bottom-center': 'bottom-0 left-1/2 -translate-x-1/2',
+                            'bottom-right': 'bottom-1 right-2 w-auto',
+                            'top-right': 'top-1 right-2 w-auto',
+                            'bottom-center': 'bottom-1 left-1/2 -translate-x-1/2 w-auto',
                           }[sceneRecipe.characterMobileAnchor]
-                        : cn(
-                            'bottom-0',
-                            sceneRecipe.characterDesktopAnchor === 'left' ||
-                              sceneRecipe.characterDesktopAnchor === 'bottom-left'
-                              ? 'left-4'
-                              : sceneRecipe.characterDesktopAnchor === 'center'
-                                ? 'left-1/2 -translate-x-1/2'
-                                : 'right-4',
-                          ),
+                        : 'right-8 top-1/2 -translate-y-1/2 z-20',
                     )}
-                    style={{
-                      height: `${84 * sceneRecipe.characterScale}%`,
-                      opacity: sceneRecipe.characterOpacity,
-                    }}
+                    style={
+                      mobilePreview
+                        ? {
+                            height: `${Math.min(46, 36 * sceneRecipe.characterScale)}%`,
+                            opacity: sceneRecipe.characterOpacity,
+                          }
+                        : {
+                            width: `${Math.round(Math.max(32, Math.min(64, 44 * sceneRecipe.characterScale)))}px`,
+                            height: `${Math.round(Math.max(32, Math.min(64, 44 * sceneRecipe.characterScale)))}px`,
+                            opacity: sceneRecipe.characterOpacity,
+                          }
+                    }
                   />
                 ) : null}
                 <div className="relative z-10 flex h-full flex-col justify-between p-4">

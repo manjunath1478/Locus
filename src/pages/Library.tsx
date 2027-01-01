@@ -47,6 +47,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { NoteCard } from '@/components/library/NoteCard';
 import { saveCompressedNoteImage } from '@/components/library/NoteLocalMedia';
+import { AudioLectureTranscriberModal } from '@/components/audio/AudioLectureTranscriberModal';
 import { VideoFolderGallery } from '@/components/library/VideoFolderGallery';
 import { AudioPlayer } from '@/components/notes/AudioPlayer';
 import { CardGridSkeleton, ListRowsSkeleton } from '@/components/ui/Skeleton';
@@ -376,6 +377,7 @@ export default function LibraryPage({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [pinFlashId, setPinFlashId] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [audioTranscriberOpen, setAudioTranscriberOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quickImageInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1769,6 +1771,14 @@ export default function LibraryPage({
                 onSelect: () => void handleQuickChecklist(),
               },
               {
+                id: 'transcribe-audio-lecture',
+                label: 'Transcribe Audio Lecture',
+                hint: 'Offline TinyASR → timestamped note',
+                icon: <FileAudio className="h-3.5 w-3.5" />,
+                testId: 'library-transcribe-audio-btn',
+                onSelect: () => setAudioTranscriberOpen(true),
+              },
+              {
                 id: 'new-folder',
                 label: 'Folder',
                 hint: 'Organize notes, PDFs & snaps',
@@ -2673,6 +2683,18 @@ export default function LibraryPage({
         onClose={() => setImportOpen(false)}
         moduleId="notes"
         onCommitImport={handleCommitImport}
+      />
+      <AudioLectureTranscriberModal
+        open={audioTranscriberOpen}
+        onClose={() => setAudioTranscriberOpen(false)}
+        onSaveToNotes={async ({ title, content }) => {
+          await handleCreateNote({
+            title,
+            contentMd: content,
+            openImmediately: true,
+          });
+          setAudioTranscriberOpen(false);
+        }}
       />
       <ConfirmDeleteDialog {...dialogProps} />
     </div>

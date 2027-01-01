@@ -28,6 +28,7 @@ import { type Pose } from '@/components/lumi/LumiAvatar';
 import { LumiAvatarStage } from '@/components/lumi/avatars/LumiAvatarStage';
 import { useLumiPresenceStore } from '@/stores/useLumiPresenceStore';
 import { LumiCustomizerDrawer } from '@/components/lumi/LumiCustomizerDrawer';
+import { TinyAsrFirstRunBanner } from '@/components/lumi/TinyAsrFirstRunBanner';
 import {
   createExecutionContext,
   executeLumiActions,
@@ -889,6 +890,9 @@ export function LumiPopover({ open, onClose }: LumiPopoverProps) {
           </button>
         </div>
       </header>
+
+      {/* First-run TinyASR ~32 MB primary offline voice setup */}
+      {viewMode === 'chat' && <TinyAsrFirstRunBanner compact={liveVoiceCall} />}
 
       {/* Subtle Offline Retry Banner (replaces raw "Failed to fetch") */}
       {offlineRetryPrompt && viewMode === 'chat' && (

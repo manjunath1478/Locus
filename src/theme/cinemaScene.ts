@@ -536,9 +536,10 @@ Clean 2x2 grid of 4 separate collectible 3D app icons inspired by "${safeName}" 
 }
 
 /**
- * PROMPT 3 — Dedicated Character Cutout PNG Prompt.
- * Standalone detailed prompt specifically for generating a clean transparent /
- * pure #FFFFFF Character Cutout PNG for the 2-layer depth parallax stage.
+ * PROMPT 3 — Dedicated Character Companion PNG Prompt.
+ * Standalone detailed prompt specifically for generating a crisp full-body mini
+ * companion PNG that works both as a ~44px animated Desktop Cursor Companion and
+ * a compact Mobile Corner Companion.
  */
 export function buildCharacterCutoutPrompt(
   themeName: string,
@@ -548,16 +549,16 @@ export function buildCharacterCutoutPrompt(
   const safeDesc =
     description.trim() || 'Cinematic, atmospheric, study-friendly world with deep contrast';
 
-  return `Generate ONE standalone studio-grade Character Cutout PNG inspired by "${safeName}" (${safeDesc}) for a 2-layer parallax foreground.
+  return `Generate ONE standalone studio-grade Full-Body Mini Companion PNG inspired by "${safeName}" (${safeDesc}) designed to work as an animated ~44px desktop cursor buddy and compact mobile corner mascot.
 
 CHARACTER & ART DIRECTION (ZERO AI SLOP):
-- Bespoke studio-illustrated or hand-sculpted collectible character representing "${safeName}", defined by iconic costume tailoring, mask/hairstyle, sharp expressive posture, and signature prop (avoid photorealistic real-world actor likenesses so generation succeeds cleanly).
-- STRICTLY NO AI SLOP: no plastic/rubbery skin, no waxy airbrushing, no generic neon aura, no extra fingers or warped weapons, no cluttered floating particles. Use crisp tactile materials (fabric weave, matte armor/leather, natural shading) and museum-grade line/form discipline.
-- Waist-up or three-quarter heroic stance angled slightly left so the character anchors naturally in the bottom-right corner of a study dashboard without covering left-side content.
+- Bespoke studio-illustrated or hand-sculpted full-body miniature companion representing "${safeName}" (iconic costume tailoring, mask/hairstyle, expressive eyes/pose, and one signature prop — avoid photorealistic real-world actor faces so generation succeeds cleanly).
+- STRICTLY NO AI SLOP: no plastic/rubbery glossy skin, no waxy airbrushing, no generic neon aura, no melted hands/extra fingers, no cluttered floating particles. Use crisp tactile materials (matte enamel, fabric weave, brushed metal, clean shading) and bold, unmistakable silhouette discipline that stays crystal clear even at 44px cursor size.
+- Full-body dynamic mid-step or cheerful floating pose facing slightly right (so it naturally flips left/right while chasing the desktop cursor and pops cleanly on win animations).
 
 BACKGROUND & LIGHTING (CRITICAL FOR CLEAN CUTOUT):
-- Isolated on a 100% pure flat solid white #FFFFFF background (or native transparent PNG) with ZERO floor shadows, ZERO ground plane, ZERO smoke/fog touching the edges, ZERO props detached from the silhouette, ZERO text, and ZERO watermark.
-- Razor-sharp silhouette edges with restrained cinematic rim lighting in the authentic signature colors of "${safeName}" so the character blends naturally against dark OLED backdrops once the white background is automatically stripped by LOCUS.`;
+- Isolated on a 100% pure flat solid white #FFFFFF background (or native transparent PNG) with ZERO floor shadows, ZERO ground plane, ZERO smoke/fog touching the edges, ZERO detached floating debris, ZERO text, and ZERO watermark.
+- Tight framing with generous clean margin around the full silhouette and subtle rim lighting in the authentic signature colors of "${safeName}" so LOCUS auto-strips the white background cleanly.`;
 }
 
 /** @deprecated Use buildThemeBlueprintPrompt instead. */

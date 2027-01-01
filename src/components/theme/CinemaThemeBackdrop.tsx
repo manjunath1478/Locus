@@ -1,15 +1,20 @@
 import { useLibraryStore } from '@/stores/useLibraryStore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@/router';
+import { useLumiPresenceStore } from '@/stores/useLumiPresenceStore';
 import { usePomodoroStore } from '@/stores/usePomodoroStore';
 import { useThemeStore } from '@/stores/useThemeStore';
 import {
   normalizeCinemaSceneRecipe,
   resolveCinemaPageKey,
-  type CinemaDesktopAnchor,
   type CinemaMobileAnchor,
   type CinemaSceneRecipe,
 } from '@/theme/cinemaScene';
+import {
+  CharacterCursorCompanion,
+  classifyCompanionReaction,
+  type CompanionReactionMood,
+} from '@/components/theme/CharacterCursorCompanion';
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -20,35 +25,26 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function getDesktopAnchorClasses(anchor: CinemaDesktopAnchor): string {
-  switch (anchor) {
-    case 'left':
-      return 'sm:left-4 sm:top-1/2 sm:-translate-y-1/2 sm:right-auto sm:bottom-auto';
-    case 'right':
-      return 'sm:right-4 sm:top-1/2 sm:-translate-y-1/2 sm:left-auto sm:bottom-auto';
-    case 'bottom-left':
-      return 'sm:left-6 sm:bottom-0 sm:right-auto sm:top-auto';
-    case 'center':
-      return 'sm:left-1/2 sm:bottom-0 sm:-translate-x-1/2 sm:right-auto sm:top-auto';
-    case 'bottom-right':
-    default:
-      return 'sm:right-6 sm:bottom-0 sm:left-auto sm:top-auto';
-  }
-}
-
 function getMobileAnchorClasses(anchor: CinemaMobileAnchor): string {
   switch (anchor) {
     case 'hidden':
-      return 'hidden sm:block';
+      return 'hidden';
     case 'top-right':
-      return 'right-2 top-14 left-auto bottom-auto';
+      return 'sm:hidden right-2 top-14 left-auto bottom-auto';
     case 'bottom-center':
-      return 'left-1/2 bottom-16 -translate-x-1/2 right-auto top-auto';
+      return 'sm:hidden left-1/2 bottom-16 -translate-x-1/2 right-auto top-auto';
     case 'bottom-right':
     default:
-      return 'right-1 bottom-16 left-auto top-auto';
+      return 'sm:hidden right-2 bottom-16 left-auto top-auto';
   }
 }
+
+const MOBILE_SPARKLE_OFFSETS = [
+  { dx: -26, dy: -32, delay: '0ms', size: 7 },
+  { dx: 24, dy: -28, delay: '70ms', size: 6 },
+  { dx: -14, dy: -42, delay: '120ms', size: 8 },
+  { dx: 18, dy: -40, delay: '140ms', size: 6 },
+] as const;
 
 interface Particle {
   x: number;
@@ -76,6 +72,23 @@ export function CinemaThemeBackdrop() {
   const batterySaverMode = useThemeStore((s) => s.batterySaverMode);
   const motionMode = useThemeStore((s) => s.motionMode);
   const isFocusRunning = usePomodoroStore((s) => s.isRunning);
+  const activeEvent = useLumiPresenceStore((s) => s.activeEvent);
+
+  const [mobileReaction, setMobileReaction] = useState<{
+    mood: CompanionReactionMood;
+    seq: number;
+  }>({ mood: 'idle', seq: 0 });
+
+  useEffect(() => {
+    const mood = classifyCompanionReaction(activeEvent);
+    if (mood === 'idle') return;
+    setMobileReaction((prev) => ({ mood, seq: prev.seq + 1 }));
+    const durationMs = mood === 'excited' ? 1500 : mood === 'oops' ? 750 : 1200;
+    const timer = window.setTimeout(() => {
+      setMobileReaction((prev) => ({ ...prev, mood: 'idle' }));
+    }, durationMs);
+    return () => window.clearTimeout(timer);
+  }, [activeEvent]);
 
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/',
@@ -386,67 +399,121 @@ export function CinemaThemeBackdrop() {
   if (!shouldRender || !recipe) return null;
 
   return (
-    <div
-      data-testid="cinema-theme-backdrop"
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
-    >
-      {/* Layer 1: Base Scene Backdrop + Readability Scrim */}
-      {backdropUrl ? (
-        <div
-          ref={backdropLayerRef}
-          className="absolute inset-0 will-change-transform"
-          style={{ transform: 'translate3d(0,0,0) scale(1.04)' }}
-        >
-          <img
-            src={backdropUrl}
-            alt=""
-            decoding="async"
-            className="h-full w-full object-cover"
-          />
-        </div>
-      ) : null}
-
-      {/* Tint Scrim for guaranteed UI legibility */}
+    <>
       <div
-        className="absolute inset-0"
-        style={{
-          background: backdropUrl
-            ? `linear-gradient(135deg, ${hexToRgba(recipe.tintHex, Math.min(0.92, recipe.scrimOpacity + 0.14))} 0%, ${hexToRgba(recipe.tintHex, recipe.scrimOpacity)} 60%, ${hexToRgba(recipe.tintHex, Math.min(0.9, recipe.scrimOpacity + 0.08))} 100%)`
-            : `radial-gradient(90% 80% at 80% 15%, ${hexToRgba(recipe.fxColor, 0.12)}, transparent 65%)`,
-        }}
-      />
-
-      {/* Layer 2: Optional Transparent Character Cutout PNG (2-Layer Depth Parallax) */}
-      {characterUrl ? (
-        <div
-          className={`absolute ${getMobileAnchorClasses(recipe.characterMobileAnchor)} ${getDesktopAnchorClasses(recipe.characterDesktopAnchor)}`}
-          style={{
-            opacity: recipe.characterOpacity,
-          }}
-        >
-          <div ref={characterLayerRef} className="will-change-transform">
+        data-testid="cinema-theme-backdrop"
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+      >
+        {/* Layer 1: Base Scene Backdrop + Readability Scrim */}
+        {backdropUrl ? (
+          <div
+            ref={backdropLayerRef}
+            className="absolute inset-0 will-change-transform"
+            style={{ transform: 'translate3d(0,0,0) scale(1.04)' }}
+          >
             <img
-              src={characterUrl}
+              src={backdropUrl}
               alt=""
               decoding="async"
-              className="max-h-[38vh] w-auto max-w-[52vw] object-contain drop-shadow-[0_18px_36px_rgba(0,0,0,0.45)] sm:max-h-[62vh] sm:max-w-[36vw]"
-              style={{
-                transform: `scale(${recipe.characterScale})`,
-                transformOrigin: 'bottom right',
-              }}
+              className="h-full w-full object-cover"
             />
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {/* Layer 3: Lightweight 2D Canvas FX */}
-      {recipe.fx !== 'none' && !batterySaverMode && motionMode !== 'minimal' ? (
-        <canvas
-          ref={canvasRef}
-          className="absolute inset-0 h-full w-full"
+        {/* Tint Scrim for guaranteed UI legibility */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: backdropUrl
+              ? `linear-gradient(135deg, ${hexToRgba(recipe.tintHex, Math.min(0.92, recipe.scrimOpacity + 0.14))} 0%, ${hexToRgba(recipe.tintHex, recipe.scrimOpacity)} 60%, ${hexToRgba(recipe.tintHex, Math.min(0.9, recipe.scrimOpacity + 0.08))} 100%)`
+              : `radial-gradient(90% 80% at 80% 15%, ${hexToRgba(recipe.fxColor, 0.12)}, transparent 65%)`,
+          }}
+        />
+
+        {/* Layer 2 (Mobile-Only): Compact Reactive Corner Companion */}
+        {characterUrl && recipe.characterMobileAnchor !== 'hidden' ? (
+          <div
+            data-testid="mobile-corner-companion"
+            className={`absolute ${getMobileAnchorClasses(recipe.characterMobileAnchor)}`}
+            style={{
+              opacity: recipe.characterOpacity,
+            }}
+          >
+            <div ref={characterLayerRef} className="relative will-change-transform">
+              <div
+                key={mobileReaction.seq}
+                className={
+                  !batterySaverMode && motionMode !== 'minimal'
+                    ? mobileReaction.mood === 'excited'
+                      ? 'locus-companion-excited relative'
+                      : mobileReaction.mood === 'oops'
+                        ? 'locus-companion-oops relative'
+                        : mobileReaction.mood === 'vibe'
+                          ? 'locus-companion-vibe relative'
+                          : 'relative'
+                    : 'relative'
+                }
+              >
+                <img
+                  src={characterUrl}
+                  alt=""
+                  decoding="async"
+                  className="max-h-[22vh] w-auto max-w-[34vw] object-contain drop-shadow-[0_14px_28px_rgba(0,0,0,0.45)]"
+                  style={{
+                    transform: `scale(${Math.min(1.15, recipe.characterScale)})`,
+                    transformOrigin: 'bottom right',
+                  }}
+                />
+                {mobileReaction.mood === 'excited' &&
+                !batterySaverMode &&
+                motionMode !== 'minimal'
+                  ? MOBILE_SPARKLE_OFFSETS.map((sp, idx) => (
+                      <span
+                        key={idx}
+                        className="locus-companion-sparkle pointer-events-none absolute top-1/3 left-1/2 rounded-full"
+                        style={
+                          {
+                            width: `${sp.size}px`,
+                            height: `${sp.size}px`,
+                            backgroundColor:
+                              idx % 2 === 0
+                                ? recipe.fxColor
+                                : recipe.fxSecondaryColor ?? '#F59E0B',
+                            boxShadow: `0 0 8px ${idx % 2 === 0 ? recipe.fxColor : recipe.fxSecondaryColor ?? '#F59E0B'}`,
+                            animationDelay: sp.delay,
+                            '--sp-dx': `${sp.dx}px`,
+                            '--sp-dy': `${sp.dy}px`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    ))
+                  : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Layer 3: Lightweight 2D Canvas FX */}
+        {recipe.fx !== 'none' && !batterySaverMode && motionMode !== 'minimal' ? (
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 h-full w-full"
+          />
+        ) : null}
+      </div>
+
+      {/* Desktop-Only ((pointer: fine)) Animated Cursor Companion floating above UI */}
+      {characterUrl ? (
+        <CharacterCursorCompanion
+          characterUrl={characterUrl}
+          characterScale={recipe.characterScale}
+          characterOpacity={recipe.characterOpacity}
+          accentColor={recipe.fxColor}
+          secondaryColor={recipe.fxSecondaryColor}
+          disabled={batterySaverMode || motionMode === 'minimal'}
         />
       ) : null}
-    </div>
+    </>
   );
 }

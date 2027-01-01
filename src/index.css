@@ -304,3 +304,55 @@ html:is([data-battery-saver='true'], [data-motion='minimal']) *::after {
   transition: none !important;
   scroll-behavior: auto !important;
 }
+
+/* Character Cursor Companion (Desktop) & Mobile Corner Companion Excitement Keyframes */
+@keyframes locus-companion-excited-kf {
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  16% { transform: translate3d(0, -16px, 0) scale(1.18, 0.92) rotate(-10deg); }
+  34% { transform: translate3d(0, 0, 0) scale(0.92, 1.12) rotate(6deg); }
+  52% { transform: translate3d(0, -20px, 0) scale(1.22) rotate(12deg); }
+  70% { transform: translate3d(0, 0, 0) scale(0.95, 1.08) rotate(-4deg); }
+  84% { transform: translate3d(0, -8px, 0) scale(1.06) rotate(3deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes locus-companion-oops-kf {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  20% { transform: translate3d(-5px, 0, 0) rotate(-14deg); }
+  40% { transform: translate3d(5px, 0, 0) rotate(14deg); }
+  60% { transform: translate3d(-4px, 0, 0) rotate(-10deg); }
+  80% { transform: translate3d(4px, 0, 0) rotate(8deg); }
+}
+
+@keyframes locus-companion-vibe-kf {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -5px, 0) scale(1.06); }
+}
+
+@keyframes locus-companion-sparkle-kf {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(0.2);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate3d(calc(var(--sp-dx, 0px) * 0.65), calc(var(--sp-dy, -20px) * 0.65), 0) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate3d(var(--sp-dx, 0px), var(--sp-dy, -24px), 0) scale(0.1);
+  }
+}
+
+.locus-companion-excited {
+  animation: locus-companion-excited-kf 900ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+.locus-companion-oops {
+  animation: locus-companion-oops-kf 620ms ease-in-out 1;
+}
+.locus-companion-vibe {
+  animation: locus-companion-vibe-kf 1100ms ease-in-out 1;
+}
+.locus-companion-sparkle {
+  animation: locus-companion-sparkle-kf 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

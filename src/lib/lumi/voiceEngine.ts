@@ -1,6 +1,11 @@
 import { toPhoneticTtsText } from '@/lib/lumi/phoneticTts';
 import { speakWithPiperPack, stopPiperAudio } from '@/lib/lumi/piperVoiceEngine';
 import { speakWithSarvam, stopSarvamAudio } from '@/lib/lumi/sarvamTts';
+import {
+  isTinyAsrPackWarmSync,
+  refreshTinyAsrCacheMemory,
+  startTinyAsrLiveSession,
+} from '@/lib/lumi/tinyAsrEngine';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import {
   getVoiceLanguageMeta,
@@ -473,6 +478,10 @@ export async function hasSarvamCloudSttAccess(): Promise<boolean> {
   }
 }
 
+if (typeof window !== 'undefined') {
+  void refreshTinyAsrCacheMemory();
+}
+
 export function listen(
   locale: string,
   partial: (v: string) => void,
@@ -482,6 +491,19 @@ export function listen(
   durationMs?: number,
   endpointSilenceMs = 700,
 ) {
+  const sttPref = useLumiPreferencesStore.getState().voiceSttEngine;
+  if (sttPref === 'tinyasr' && isTinyAsrPackWarmSync(locale)) {
+    return startTinyAsrLiveSession({
+      locale,
+      onPartial: partial,
+      onDone: done,
+      onFail: fail,
+      onLevel: level,
+      durationMs,
+      endpointSilenceMs,
+    });
+  }
+
   const api = window as unknown as {
     SpeechRecognition?: new () => any;
     webkitSpeechRecognition?: new () => any;

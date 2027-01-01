@@ -409,67 +409,73 @@ export function applyThemeAttributesToDom(state: {
 
   if (normalizedMode === 'light') {
     const hasWallpaper = Boolean(state.wallpaperUrl);
-    const lightSurface = hasWallpaper
-      ? 'rgba(253, 252, 248, 0.92)'
-      : '#FDFCF8';
-    const lightGlass = 'rgba(253, 252, 248, 0.90)';
+    const isMinimalist = glass.inferredFinish === 'minimalist';
+    // Scale light-mode card surfaces smoothly with glassLiquidity (0.98 matte -> 0.48 pure liquid WCAG clamp)
+    const lightGlass = isMinimalist
+      ? '#FDFCF8'
+      : `rgba(253, 252, 248, ${glass.opacity})`;
+    const lightSurface = isMinimalist
+      ? '#FDFCF8'
+      : `rgba(253, 252, 248, ${glass.opacity})`;
     root.style.setProperty('--bg-glass', lightGlass);
     root.style.setProperty('--bg-card', lightSurface);
     root.style.setProperty('--bg-surface', lightSurface);
+    // Keep popups, modals, dropdowns, and option menus opaque and crisp
     root.style.setProperty('--bg-elevated', '#FDFCF8');
     root.style.setProperty('--bg-input', 'rgba(28, 25, 23, 0.05)');
     root.style.setProperty('--bg-pill-track', 'rgba(28, 25, 23, 0.05)');
     root.style.setProperty(
       '--glass-blur',
-      glass.inferredFinish === 'minimalist'
-        ? '0px'
-        : hasWallpaper
-          ? '18px'
-          : `${Math.min(glass.blurPx, 14)}px`,
+      isMinimalist ? '0px' : `${glass.blurPx}px`,
     );
     root.style.setProperty(
       '--glass-saturate',
-      `${Math.min(glass.saturatePct, 120)}%`,
+      isMinimalist ? '100%' : `${glass.saturatePct}%`,
     );
     root.style.setProperty(
       '--bg-dock',
-      `rgba(253, 252, 248, ${Math.max(0.90, glass.dockOpacity)})`,
+      `rgba(253, 252, 248, ${glass.dockOpacity})`,
     );
     root.style.setProperty(
       '--bg-hud',
-      `rgba(247, 245, 238, ${Math.max(0.90, glass.hudOpacity)})`,
+      `rgba(247, 245, 238, ${glass.hudOpacity})`,
     );
     root.style.setProperty(
       '--glass-rim',
-      'inset 0 1px 0 0 rgba(255, 255, 255, 0.85)',
+      isMinimalist
+        ? 'none'
+        : `inset 0 1px 0 0 rgba(255, 255, 255, ${Math.max(hasWallpaper ? 0.55 : 0.45, glass.rimAlpha)})`,
     );
   } else {
     const hasWallpaper = Boolean(state.wallpaperUrl);
-    const darkCard = hasWallpaper
-      ? 'rgba(14, 15, 20, 0.88)'
-      : glass.inferredFinish === 'minimalist'
-        ? '#0B0C10'
-        : `rgba(11, 12, 16, ${Math.max(0.86, glass.opacity)})`;
+    const isMinimalist = glass.inferredFinish === 'minimalist';
+    // Scale dark-mode card surfaces smoothly with glassLiquidity (0.96 matte -> 0.10 pure liquid)
+    const darkCard = isMinimalist
+      ? '#0B0C10'
+      : `rgba(11, 12, 16, ${glass.opacity})`;
     root.style.setProperty('--bg-glass', darkCard);
     root.style.setProperty('--bg-card', darkCard);
     root.style.setProperty('--bg-surface', darkCard);
+    // Keep popups, modals, dropdowns, and option menus opaque and untouched
     root.style.setProperty(
       '--bg-elevated',
-      hasWallpaper ? 'rgba(20, 21, 25, 0.92)' : '#141519',
+      hasWallpaper ? 'rgba(20, 21, 25, 0.94)' : '#141519',
     );
     root.style.setProperty('--bg-input', '#181A20');
     root.style.setProperty('--bg-pill-track', 'rgba(255, 255, 255, 0.07)');
     root.style.setProperty(
       '--bg-dock',
-      `rgba(14, 15, 20, ${Math.max(0.84, glass.dockOpacity)})`,
+      `rgba(14, 15, 20, ${glass.dockOpacity})`,
     );
     root.style.setProperty(
       '--bg-hud',
-      `rgba(0, 0, 0, ${Math.max(0.82, glass.hudOpacity)})`,
+      `rgba(0, 0, 0, ${glass.hudOpacity})`,
     );
     root.style.setProperty(
       '--glass-rim',
-      'inset 0 1px 0 rgba(255, 255, 255, 0.09)',
+      isMinimalist
+        ? 'none'
+        : `inset 0 1px 0 rgba(255, 255, 255, ${glass.rimAlpha})`,
     );
   }
 
